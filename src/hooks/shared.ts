@@ -10,8 +10,10 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { deriveAlias, readAliasForSession, sanitizeAlias } from "../aliasStore.ts";
+import { authorityVerdict, USER_SENTINEL } from "../authority.ts";
 import type { Client } from "../client.ts";
 import { config } from "../config.ts";
+import type { ContextPtr } from "../models.ts";
 
 /**
  * The once-per-session claim on "this session has already been shown its
@@ -90,6 +92,20 @@ interface InMsg {
   body: string;
   /** On broker chase notices only: the chased ask's fate (open/responded/cancelled/parked). */
   askState?: string;
+  contextPtr?: ContextPtr | null;
+}
+
+/**
+ * The extra words inside a message's frame: is it a service, and what about its authority.
+ *
+ * These sit inside the ⟨…⟩ on purpose. A body is neutralized and cannot open a frame, so
+ * a peer writing "owner quote verified" in its message cannot produce this.
+ */
+function frameMarks(m: InMsg): { marks: string; detail: string | null } {
+  const verdict = authorityVerdict({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr });
+  const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
+  const marks = [...(isService ? ["service"] : []), ...(verdict ? [verdict.tag] : [])].map((w) => ` · ${w}`).join("");
+  return { marks, detail: verdict ? neutralizeFrame(verdict.detail) : null };
 }
 
 /**
@@ -153,13 +169,15 @@ export function formatMessages(messages: InMsg[], self: string): string {
   const blocks = shown.map((m) => {
     const from = neutralizeFrame(m.fromAlias);
     const body = neutralizeFrame(m.body);
+    const { marks, detail } = frameMarks(m);
     if (m.kind === "response") {
       const err = m.status === "error" ? `[${m.errorCode}] ` : "";
       const parked = m.askState === "parked" ? " (ask parked — sender released; a late answer still lands)" : "";
-      return `⟨${m.kind} from ${from} · re ${m.corrId}⟩ ${err}${body}${parked}`;
+      const line = `⟨${m.kind} from ${from}${marks} · re ${m.corrId}⟩ ${err}${body}${parked}`;
+      return detail ? `${line}\n   ${detail}` : line;
     }
-    const head = `⟨${m.kind} from ${from} · ${m.id}⟩`;
-    return [head, body, ...actions(m, self)].join("\n");
+    const head = `⟨${m.kind} from ${from}${marks} · ${m.id}⟩`;
+    return [head, body, ...(detail ? [`   ${detail}`] : []), ...actions(m, self)].join("\n");
   });
   // The trust rail rides along only when something is being ASKED of this session.
   // An inform or a response wants nothing from it, and a safety paragraph stapled to

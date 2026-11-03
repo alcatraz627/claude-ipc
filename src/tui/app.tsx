@@ -8,6 +8,7 @@
 
 import { AlternateScreen, Box, render, Spacer, Text, useApp, useInput } from "ink-terminal";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ownerTerminalStamp } from "../authority.ts";
 import type { Client } from "../client.ts";
 import { spawnBroker } from "../daemonCtl.ts";
 import { BrokerError } from "../client.ts";
@@ -415,7 +416,7 @@ function App({ client }: { client: Client }) {
     if (!c.body.text.trim()) return setToast({ text: "the body is empty — nothing was sent", kind: "err" });
     try {
       const replyByS = c.kind === "inform" ? undefined : REPLY_BY_OPTIONS[c.replyBySel]!.value;
-      const res = (await client.send({ from, to: c.to, kind: c.kind, body: c.body.text, replyByS })) as {
+      const res = (await client.send({ from, to: c.to, kind: c.kind, body: c.body.text, replyByS, contextPtr: ownerTerminalStamp(from) })) as {
         msgId: string;
         replyByS: number | null;
       };

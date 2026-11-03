@@ -28,6 +28,15 @@ function backendSuite(name: string, make: () => StorageBackend): void {
       expect(db.get("nope")).toBeNull();
     });
 
+    test("an owner quote survives the round trip", () => {
+      const ownerQuote = { words: "go ahead and push it", sessionId: "sid-1", entryUuid: "u-1" };
+      const contextPtr = { sessionId: "sid-1", transcriptPath: "", cwd: "/w", ownerQuote };
+      db.append(m("q1", { contextPtr }));
+      db.enqueue("q1", "bob");
+      expect(db.get("q1")?.contextPtr?.ownerQuote).toEqual(ownerQuote);
+      expect(db.pending("bob")[0]?.contextPtr?.ownerQuote).toEqual(ownerQuote);
+    });
+
     test("delivery is per-recipient and independent (broadcast fan-out)", () => {
       db.append(m("b1", { ts: 1 }));
       db.enqueue("b1", "bob");

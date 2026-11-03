@@ -8,7 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
@@ -16,6 +16,7 @@ import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { Client } from "../src/client.ts";
 import { COMMAND_FLAGS, run } from "../src/cli.ts";
+import { config } from "../src/config.ts";
 import type { Request } from "../src/protocol.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 
@@ -206,6 +207,53 @@ describe("flag wiring — every allowlisted flag observably does something", () 
       if (prev === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
       else process.env.CLAUDE_CODE_SESSION_ID = prev;
     }
+  });
+
+  test("send --source sends as a registered service; register --takeover reaches the broker", async () => {
+    await cli(["send", "--source", "fw-tool", "--to", "peer", "hello"]);
+    expect(captured("register")[0]).toMatchObject({ alias: "fw-tool", service: true, sessionId: "svc:fw-tool" });
+    expect(captured("send")[0]).toMatchObject({ from: "fw-tool", to: "peer", body: "hello" });
+    seen = [];
+    const prev = process.env.CLAUDE_CODE_SESSION_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = "sid-fw-take";
+    try {
+      await cli(["register", "fw-take", "--takeover"]);
+      expect(captured("register")[0]).toMatchObject({ alias: "fw-take", takeover: true });
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = prev;
+    }
+  });
+
+  test("send --quote attaches the turn it found, and refuses before the broker when it finds none", async () => {
+    const proj = join(config.transcriptRoot, "-fw");
+    mkdirSync(proj, { recursive: true });
+    writeFileSync(
+      join(proj, "sid-fw-quote.jsonl"),
+      JSON.stringify({ type: "user", uuid: "fw-u1", origin: { kind: "human" }, message: { content: "please go ahead and merge" } }) + "\n",
+    );
+    const prev = process.env.CLAUDE_CODE_SESSION_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = "sid-fw-quote";
+    try {
+      await cli(["send", "--to", "peer", "--from", "me", "--quote", "go ahead and merge", "Q1"]);
+      expect(captured("send")[0]).toMatchObject({
+        contextPtr: { ownerQuote: { words: "go ahead and merge", sessionId: "sid-fw-quote", entryUuid: "fw-u1" } },
+      });
+      seen = [];
+      expect(await cli(["send", "--to", "peer", "--from", "me", "--quote", "something never typed here", "Q2"])).toBe(2);
+      expect(captured("send").length).toBe(0);
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = prev;
+      rmSync(proj, { recursive: true, force: true });
+    }
+  });
+
+  test("verify --json and release reach their ops", async () => {
+    await cli(["verify", "msg-1", "--json"]);
+    expect(captured("status")[0]).toMatchObject({ msgId: "msg-1" });
+    await cli(["release", "me"]);
+    expect(captured("release")[0]).toMatchObject({ alias: "me" });
   });
 
   test("tail --once returns after one snapshot with --operator observable", async () => {

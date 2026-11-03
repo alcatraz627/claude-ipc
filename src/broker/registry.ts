@@ -53,12 +53,35 @@ export class Registry {
    */
   register(
     alias: string,
-    info: { sessionId: string; cwd: string; caps?: string[]; pid?: number | null; tty?: string | null; service?: boolean },
+    info: {
+      sessionId: string;
+      cwd: string;
+      caps?: string[];
+      pid?: number | null;
+      tty?: string | null;
+      service?: boolean;
+      takeover?: boolean;
+    },
     presentedToken?: string,
-  ): { ok: boolean; replaced: boolean; token: string | null } {
+  ): { ok: boolean; replaced: boolean; token: string | null; previousSessionId?: string; heldLive?: boolean } {
     const prev = this.entries.get(alias);
     if (prev?.token && presentedToken !== prev.token) {
       return { ok: false, replaced: false, token: null }; // owned alias, wrong/missing token
+    }
+    // Holding the token proves little: every process of this user can read the file.
+    // So a different session may not walk off with a name while the session using it is
+    // still running. Both would poll one mailbox and bounce each other's mail as self_send.
+    // The same process is exempt, because that is /clear handing the name to its successor.
+    if (
+      prev &&
+      !prev.service &&
+      !info.takeover &&
+      prev.sessionId !== info.sessionId &&
+      prev.pid !== (info.pid ?? null) &&
+      this.statusOf(prev) !== "offline" &&
+      this.processAlive(prev.pid)
+    ) {
+      return { ok: false, replaced: false, token: null, heldLive: true };
     }
     // a service refresh keeps its synthetic svc: sid and never reads as a
     // takeover — re-registering a service is maintenance, not succession, and
@@ -88,7 +111,7 @@ export class Registry {
     });
     this.touchSiblings(info.sessionId, alias); // registering IS a liveness signal for the whole session
     this.snapshot();
-    return { ok: true, replaced, token };
+    return { ok: true, replaced, token, ...(replaced && prev ? { previousSessionId: prev.sessionId } : {}) };
   }
 
   /** The capability token registered for an alias, or null if unknown/legacy. */
@@ -150,6 +173,28 @@ export class Registry {
       e.lastSeen = 0; // backdated so the leave survives a broker restart on its own
       this.snapshot();
     }
+  }
+
+  /**
+   * Give up a name for good, so it stops lingering on the roster.
+   *
+   * Mail still waiting keeps the row, offline, for the same reason prune keeps it: a
+   * mailbox with unread messages is not garbage. Otherwise the row and token go, and
+   * the next session to want the name simply gets it. Reports whether the row went.
+   */
+  release(alias: string): boolean {
+    if (this.backend.pending(alias).length > 0) {
+      this.leave(alias);
+      return false;
+    }
+    if (!this.entries.delete(alias)) return false;
+    try {
+      unlinkSync(join(config.tokensDir, encodeURIComponent(alias)));
+    } catch {
+      // a legacy row has no token file, so there is nothing to remove
+    }
+    this.snapshot();
+    return true;
   }
 
   /** Has this alias ever registered? (Distinguishes "known but offline" from "unknown".) */

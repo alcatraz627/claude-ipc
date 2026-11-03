@@ -6,3 +6,4 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.CLAUDE_IPC_HOME = mkdtempSync(join(tmpdir(), "cipc-test-"));
+process.env.CLAUDE_IPC_TRANSCRIPT_ROOT = join(process.env.CLAUDE_IPC_HOME, "projects");

@@ -6,11 +6,21 @@
 
 import { readFileSync } from "node:fs";
 import { readAliasForSession, writeAliasForSession } from "./aliasStore.ts";
+import {
+  asksForOutsideChange,
+  authorityVerdict,
+  claimsOwnerAuthority,
+  confirmNote,
+  ownerTerminalStamp,
+  peerWords,
+  USER_SENTINEL,
+} from "./authority.ts";
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
 import { markOrphanShown, orphanAlreadyShown, TRUST_RAIL } from "./hooks/shared.ts";
-import { humanAge } from "./models.ts";
+import { humanAge, type ContextPtr } from "./models.ts";
 import { monitorSnapshot } from "./monitor.ts";
+import { findOwnerQuote, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
 import { resolveSessionPid } from "./sessionPid.ts";
 
 /**
@@ -21,8 +31,25 @@ import { resolveSessionPid } from "./sessionPid.ts";
  * JSON contract the watcher itself parses, and prose there would break the wake loop.
  */
 export function railIfPeerMail(box: unknown): void {
-  const msgs = (box as { messages?: { kind?: string }[] })?.messages ?? [];
+  const msgs = (box as { messages?: { id?: string; kind?: string; fromAlias?: string; body?: string; contextPtr?: ContextPtr | null }[] })?.messages ?? [];
   if (msgs.some((m) => m.kind === "query" || m.kind === "request")) console.error(`\n${TRUST_RAIL}`);
+  for (const m of msgs) {
+    const verdict = authorityVerdict({ fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr });
+    if (verdict) console.error(`\n${m.id} from ${m.fromAlias}: ${verdict.tag}. ${verdict.detail}`);
+  }
+}
+
+/** A proof verdict in words for `verify`: the claim, where it was typed, and what it does not settle. */
+function describeProof(msgId: string, from: string, proof: ProofResult): string {
+  if (!proof.ok) return `not verified: ${msgId} from ${from}. ${proof.code}: ${proof.detail}`;
+  return [
+    `verified: your user typed these words. ${msgId} from ${from}`,
+    `  words: "${proof.words}"`,
+    `  typed: ${proof.at ?? "at an unrecorded time"} in session ${proof.sessionId}${proof.cwd ? ` (${proof.cwd})` : ""}`,
+    `  the whole turn:`,
+    ...proof.turn.split("\n").map((l) => `    ${l}`),
+    `This proves the words only. Whether they cover this request is your call, and they may have been said to another agent about something else.`,
+  ].join("\n");
 }
 
 /** This session's own ipc alias. The explicit CLAUDE_IPC_ALIAS override wins
@@ -147,7 +174,7 @@ function parseDuration(s: string): number | null {
 
 // Presence-only flags: never consume the following token as a value, so they can
 // sit anywhere on the line (e.g. `reply <id> --from x --partial <body...>`).
-const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen"]);
+const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover"]);
 
 function parse(argv: string[]): { cmd: string; positional: string[]; flags: Record<string, FlagValue> } {
   const cmd = argv[0] ?? "help";
@@ -176,11 +203,19 @@ const USAGE = `claude-ipc — cross-session messaging
   register <alias> [--service]  (claim a mailbox; --service = a non-session identity —
                               a server/cron/bot that never heartbeats and is never auto-pruned.
                               "user" is the human owner's sentinel: sessions can't wear it;
-                              the owner claims it once with: register user --service)
-  send   --to <b> | --to-project <dir|name> [--from <a>] [--kind inform|query|request] [--ttl N]
+                              the owner claims it once with: register user --service.
+                              --takeover = take a name from a session still running)
+  release <alias>            (give up a name for good; its row stays offline only while mail waits in it)
+  send   --to <b> | --to-project <dir|name> [--from <a>] [--source <tool>] [--quote "<owner's words>"]
+         [--kind inform|query|request] [--ttl N]
          [--reply-by 5m|90s|none] [--no-reply-expected] <body...> | --body-file <path>
                              (--body-file: read the body from a file, byte-exact — use it when the
                               body has backticks, quotes, or $() the shell would eat.)
+                             (--source: send as a tool outside any session, such as a browser extension.
+                              Registers the name as a service on first use.)
+                             (--quote: attach the owner's exact words from THIS session's transcript, so
+                              the receiver can check them. Refuses to send if the owner did not type them.)
+  verify <msg-id> [--json]   (did the owner really type the words this message quotes? Exit 0 only if so)
                              (--reply-by: how long you'll wait before the ask is chased for you.
                               They get nudged at that mark; 10m later you're told nobody answered and
                               may act without one — the ask stays open and a late reply still reaches
@@ -229,8 +264,11 @@ const USAGE = `claude-ipc — cross-session messaging
 // send/reply so the "body is positional" hint fires instead of a generic rejection.
 // A command absent from this map (help, serve) skips the check.
 export const COMMAND_FLAGS: Record<string, string[]> = {
-  register: ["as", "tty", "service"],
-  send: ["to", "to-project", "from", "kind", "ttl", "reply-by", "no-reply-expected", "body", "body-file"],
+  register: ["as", "tty", "service", "takeover"],
+  release: [],
+  verify: ["json"],
+  "claim-check": ["from"],
+  send: ["to", "to-project", "from", "source", "quote", "kind", "ttl", "reply-by", "no-reply-expected", "body", "body-file"],
   reply: ["from", "corr", "status", "partial", "body", "body-file"],
   inbox: ["alias", "consume", "project"],
   count: ["alias", "project", "cursor", "unseen"],
@@ -401,6 +439,7 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           pid: service ? undefined : resolveSessionPid(),
           tty: flags.tty ? String(flags.tty) : undefined,
           service,
+          takeover: flags.takeover === true,
         })) as { replaced?: boolean };
         if (!service) writeAliasForSession(sid, alias); // the side-file is session plumbing; services have none
         // Print a confirmation, NOT the raw capability token that register returns — it is
@@ -477,6 +516,46 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         }
         return 0;
       }
+      case "release": {
+        const alias = positional[0] ?? "";
+        if (!alias) {
+          console.error("release <alias>");
+          return 2;
+        }
+        const res = (await client.release(alias)) as { removed?: boolean };
+        out(
+          res.removed
+            ? `released "${alias}": the name is free.`
+            : `"${alias}" still holds unread mail, so it stays on the roster, offline, until that is read or pruned.`,
+        );
+        return 0;
+      }
+      case "verify": {
+        const msgId = positional[0] ?? "";
+        if (!msgId) {
+          console.error("verify <msg-id> [--json]");
+          return 2;
+        }
+        const st = (await client.status(msgId, resolveSelfAlias(), false)) as {
+          message?: { fromAlias: string; bodyHidden?: boolean; contextPtr?: ContextPtr | null };
+        };
+        if (!st.message) {
+          console.error(`no message ${msgId}`);
+          return 2;
+        }
+        const proof: ProofResult = st.message.bodyHidden
+          ? { ok: false, code: "hidden", detail: "you are not a party to this message, so its proof is withheld" }
+          : verifyOwnerQuote(st.message.contextPtr?.ownerQuote);
+        out(flags.json === true ? proof : describeProof(msgId, st.message.fromAlias, proof));
+        return proof.ok ? 0 : 1;
+      }
+      case "claim-check": {
+        // For hooks reading text that never passes through the broker: a teammate's or
+        // another session's message. Prints the confirm line, or nothing.
+        const text = peerWords(await Bun.stdin.text());
+        if (claimsOwnerAuthority(text) && asksForOutsideChange(text)) out(confirmNote(String(flags.from ?? "A peer"), text));
+        return 0;
+      }
       case "send": {
         let to = String(flags.to ?? "");
         if (flags["to-project"]) {
@@ -493,14 +572,49 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         // --from is the current session by default: a session shouldn't have to
         // name itself. Resolve it from this session's registered alias; only ask
         // for --from when we genuinely can't tell who this is.
-        const from = flags.from ? String(flags.from) : resolveSelfAlias();
+        const source = typeof flags.source === "string" ? flags.source : undefined;
+        if (flags.source !== undefined && !source) {
+          console.error(`--source wants the tool's name, such as: --source bfb`);
+          return 2;
+        }
+        if (source && flags.from) {
+          console.error(`--source and --from both name the sender. Use one.`);
+          return 2;
+        }
+        if (source === USER_SENTINEL) {
+          console.error(`--source names a tool, and "${USER_SENTINEL}" is the owner. Name the tool, such as: --source bfb`);
+          return 2;
+        }
+        const from = source ?? (flags.from ? String(flags.from) : resolveSelfAlias());
         if (!from) {
           console.error(
             `couldn't tell who's sending — this session has no registered ipc alias.\n` +
               `  Fix:  claude-ipc register <your-name>    (then re-run your send)\n` +
-              `  Or:   claude-ipc send --from <your-name> --to ${to} "<message>"`,
+              `  Or:   claude-ipc send --from <your-name> --to ${to} "<message>"\n` +
+              `  A tool outside any session:  claude-ipc send --source <tool-name> --to ${to} "<message>"`,
           );
           return 2;
+        }
+        // Refused before anything else can happen: a sender asking to attach proof must
+        // never end up sending the same claim without it.
+        let contextPtr: ContextPtr | undefined = ownerTerminalStamp(from);
+        if (flags.quote !== undefined) {
+          if (typeof flags.quote !== "string") {
+            console.error(`--quote wants the owner's exact words, such as: --quote "go ahead and push it"`);
+            return 2;
+          }
+          const sid = process.env.CLAUDE_CODE_SESSION_ID;
+          const found = findOwnerQuote(flags.quote, sid);
+          if (!found.ok) {
+            console.error(`--quote: ${found.detail}. NOTHING WAS SENT. Quote their words exactly, or ask them.`);
+            return 2;
+          }
+          contextPtr = { sessionId: found.quote.sessionId, transcriptPath: "", cwd: process.cwd(), ownerQuote: found.quote };
+        } else if (from === USER_SENTINEL && !contextPtr) {
+          console.error(
+            `note: sending as "${USER_SENTINEL}" with no terminal, so the receiver treats this as an unproven claim.\n` +
+              `  A tool: --source <tool-name>. An agent relaying the owner: send as yourself with --quote "<their words>".`,
+          );
         }
         const kind = String(flags.kind ?? "inform") as "inform" | "query" | "request";
         // Parse the ttl with the same suffix-aware parser as --reply-by. Number("5m") is
@@ -537,6 +651,7 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         }
         let res: unknown;
         try {
+          if (source) await client.register(source, { sessionId: `svc:${source}`, cwd: process.cwd(), service: true });
           res = await client.send({
             from,
             to,
@@ -544,6 +659,7 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
             body: sendBody,
             ttlS: ttlSeconds, // already number | undefined; "bad" returned above
             replyByS: replyBy,
+            contextPtr,
           });
         } catch (e) {
           // The broker accepts a send to any known alias (even offline — the mail
@@ -1017,7 +1133,7 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           return 2;
         }
         const st = (await client.status(msgId, resolveSelfAlias(), flags.operator === true || flags.all === true)) as {
-          message: { id: string; kind: string; fromAlias: string; toAlias: string; body: string; ts: number; corrId: string | null; conversationId: string | null };
+          message: { id: string; kind: string; fromAlias: string; toAlias: string; body: string; ts: number; corrId: string | null; conversationId: string | null; contextPtr?: ContextPtr | null };
           responses: { id: string; fromAlias: string; terminal: boolean }[];
         };
         // --json for pipelines: `inbox` is JSON but `show` was human-only, so a
@@ -1033,6 +1149,11 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         if (m.conversationId) out(`conversation ${m.conversationId}`);
         out("");
         out(m.body || "(empty body)");
+        const authority = authorityVerdict(m);
+        if (authority) {
+          out("");
+          out(`${authority.tag}. ${authority.detail}`);
+        }
         if (st.responses.length) {
           out("");
           out(`${st.responses.length} repl${st.responses.length === 1 ? "y" : "ies"}: ${st.responses.map((r) => `${r.id} (${r.fromAlias}${r.terminal ? "" : ", partial"})`).join(", ")}`);
@@ -1237,7 +1358,7 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           | "query"
           | "request";
         const body = prompt("notes: ") ?? "";
-        out(await client.send({ from: cfrom, to: target.alias, kind, body }));
+        out(await client.send({ from: cfrom, to: target.alias, kind, body, contextPtr: ownerTerminalStamp(cfrom) }));
         return 0;
       }
       case "-i":

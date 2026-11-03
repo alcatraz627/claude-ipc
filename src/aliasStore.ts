@@ -9,7 +9,7 @@
  * all three hooks poll the one mailbox peers actually address.
  */
 
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { config } from "./config.ts";
 
@@ -53,6 +53,39 @@ export function writeAliasForSession(sessionId: string, alias: string): void {
       rmSync(tmp, { force: true });
     } catch {
       // nothing to clean up
+    }
+  }
+}
+
+/**
+ * Forget a session's alias binding, so its hooks stop polling a mailbox it no longer owns.
+ *
+ * Without this a session that lost its name kept reading the new owner's mail: the
+ * token file is shared, so nothing else would stop it.
+ */
+export function clearAliasForSession(sessionId: string | undefined): void {
+  if (!sessionId) return;
+  try {
+    rmSync(aliasFile(sessionId), { force: true });
+  } catch {
+    // best-effort, like the write above
+  }
+}
+
+/** Forget every session's binding to this alias. Used when the name is released outright. */
+export function clearAliasEverywhere(alias: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(config.aliasDir);
+  } catch {
+    return; // no bindings recorded yet
+  }
+  for (const name of names) {
+    try {
+      const file = join(config.aliasDir, name);
+      if (readFileSync(file, "utf8").trim() === alias) rmSync(file, { force: true });
+    } catch {
+      // a binding that vanished underneath us is already gone
     }
   }
 }

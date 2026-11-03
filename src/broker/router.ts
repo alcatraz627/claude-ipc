@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { sanitizeAlias } from "../aliasStore.ts";
 import { ttyForPid } from "../badge.ts";
 import { config } from "../config.ts";
-import { makeMessage, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
+import { makeMessage, type ContextPtr, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
 import {
   isProjectAddress,
   normalizeProjectPath,
@@ -61,6 +61,8 @@ export class Router {
           return this.heartbeat(req);
         case "leave":
           return this.leave(req);
+        case "release":
+          return this.release(req);
         case "send":
           return this.send(req);
         case "check":
@@ -132,6 +134,7 @@ export class Router {
       pid?: number;
       tty?: string;
       service?: boolean;
+      takeover?: boolean;
     };
     if (!a.alias || !a.sessionId) return fail("bad_args", "register needs alias + sessionId");
     if (Router.RESERVED.has(a.alias)) {
@@ -162,14 +165,33 @@ export class Router {
     const tty = a.tty ?? (a.pid ? ttyForPid(a.pid) : null);
     const result = this.registry.register(
       a.alias,
-      { sessionId: a.sessionId, cwd: a.cwd ?? "", caps: a.caps, pid: a.pid ?? null, tty, service: a.service === true },
+      {
+        sessionId: a.sessionId,
+        cwd: a.cwd ?? "",
+        caps: a.caps,
+        pid: a.pid ?? null,
+        tty,
+        service: a.service === true,
+        takeover: a.takeover === true,
+      },
       req.token,
     );
     if (!result.ok) {
-      return fail("alias_taken", `${a.alias} is live and owned by another session`);
+      return fail(
+        "alias_taken",
+        result.heldLive
+          ? `${a.alias} belongs to another session that is still running. Pick another name, or take it on purpose: claude-ipc register ${a.alias} --takeover`
+          : `${a.alias} is live and owned by another session`,
+      );
     }
     // The token goes back ONLY here, to the owner who just registered.
-    return ok({ alias: a.alias, registered: true, replaced: result.replaced, token: result.token });
+    return ok({
+      alias: a.alias,
+      registered: true,
+      replaced: result.replaced,
+      token: result.token,
+      ...(result.previousSessionId ? { previousSessionId: result.previousSessionId } : {}),
+    });
   }
 
   /**
@@ -204,6 +226,15 @@ export class Router {
     return ok({ left: true });
   }
 
+  private release(req: Request): Response {
+    const a = req.args as { alias?: string };
+    if (!a.alias) return fail("bad_args", "release needs an alias");
+    if (!this.registry.has(a.alias)) return fail("no_peer", `no alias named "${a.alias}" is registered — nothing to release`);
+    const denied = this.requireOwner(req, a.alias);
+    if (denied) return denied;
+    return ok({ alias: a.alias, removed: this.registry.release(a.alias) });
+  }
+
   private send(req: Request): Response {
     const a = req.args as {
       from?: string;
@@ -213,7 +244,7 @@ export class Router {
       conversationId?: string;
       ttlS?: number;
       replyByS?: number | null; // null = opted out; undefined = use the default
-      contextPtr?: { sessionId: string; transcriptPath: string; cwd: string };
+      contextPtr?: ContextPtr;
     };
     if (!a.from || !a.to) return fail("bad_args", "send needs from + to");
     // "ipc" has no token, so requireOwner can't protect it — but it IS the broker's
@@ -283,6 +314,13 @@ export class Router {
       return fail("not_allowed", `${a.from} may not target ${a.to} — nothing was sent`);
     }
 
+    // A service's own row is the source of its label, so a receiver can tell a tool from
+    // a session without trusting anything the sender wrote about itself.
+    const sender = this.registry.get(a.from);
+    const contextPtr: ContextPtr | null = sender?.service
+      ? { transcriptPath: "", cwd: sender.cwd, ...a.contextPtr, sessionId: sender.sessionId }
+      : (a.contextPtr ?? null);
+
     const id = this.newId();
     // A directed query/request opens a thread: stamp it with a conversationId
     // (derived from its own id) so the correlated reply — which inherits the
@@ -299,7 +337,7 @@ export class Router {
       body: a.body ?? "",
       conversationId,
       ttlS: a.ttlS ?? null,
-      contextPtr: a.contextPtr ?? null,
+      contextPtr,
     });
     this.backend.append(msg);
 

@@ -36,6 +36,10 @@ the entry points, not in `config.ts`:
 - `src/cli.ts` `resolveSelfAlias()` — `CLAUDE_CODE_SESSION_ID` → this session's
   recorded alias, so `send`/`reply` infer `--from` without a session naming
   itself. Same per-invocation identity read as `register`, at the boundary.
+- `src/cli.ts` `send --quote` reads `CLAUDE_CODE_SESSION_ID` to name whose
+  transcript the owner's words are looked up in.
+- `src/authority.ts` `ownerTerminalStamp()` reads `CLAUDE_CODE_SESSION_ID`, because
+  a set value means an agent's shell and not the owner at a terminal.
 - `src/tui/identity.ts` `sessionIdentity()` — the dashboard's entry-point copy
   of the `resolveSelfAlias()` read (importing it from `cli.ts` would cycle:
   cli → tui app → identity).

@@ -35,6 +35,9 @@ export const config = {
   metaDir: join(home, "meta"), // per-alias side-channel the hook writes (e.g. transcript path)
   aliasDir: join(home, "alias-by-sid"), // session_id → friendly alias, so per-turn hooks poll the mailbox peers address
   blockedDir: join(home, "blocked"), // per-message markers: this ask already fired its one Stop-hook turn-end block
+  // Where Claude Code keeps session transcripts: the only place an owner quote is checked against.
+  transcriptRoot:
+    process.env.CLAUDE_IPC_TRANSCRIPT_ROOT || join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects"),
 
   // Default TTL for a directed query/request when the sender gives none. null
   // (the default) means it stays open until answered — set CLAUDE_IPC_DEFAULT_TTL_S

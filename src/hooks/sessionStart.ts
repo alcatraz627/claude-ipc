@@ -8,7 +8,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeAliasForSession } from "../aliasStore.ts";
+import { clearAliasForSession, readAliasForSession, writeAliasForSession } from "../aliasStore.ts";
 import { ttyForPid } from "../badge.ts";
 import { Client } from "../client.ts";
 import { config } from "../config.ts";
@@ -77,6 +77,9 @@ export async function main(): Promise<void> {
   } catch (e) {
     if (isRegisterRejection(e)) {
       owned = false;
+      // A resumed session may find its old name taken since. Its recorded binding would
+      // keep its hooks polling the new owner's mailbox, so drop it.
+      if (readAliasForSession(input.session_id) === alias) clearAliasForSession(input.session_id);
       console.error(`[claude-ipc] can't register as "${alias}" (${(e as Error).message}); staying on the session id.`);
     }
     // else: broker down at startup — the backlog drain below still works off the

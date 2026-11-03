@@ -6,10 +6,11 @@
  * single source of truth.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { clearAliasEverywhere, clearAliasForSession } from "./aliasStore.ts";
 import { config } from "./config.ts";
-import { makeMessage } from "./models.ts";
+import { makeMessage, type ContextPtr } from "./models.ts";
 import { encodeFrame, FrameDecoder, PROTOCOL_VERSION, type Op, type Request, type Response } from "./protocol.ts";
 import { SqliteBackend } from "./storage/sqliteBackend.ts";
 
@@ -130,6 +131,7 @@ export interface RegisterInfo {
   pid?: number;
   tty?: string;
   service?: boolean; // a non-session identity: never heartbeats, never auto-pruned (E2)
+  takeover?: boolean; // deliberately take this name from a session that is still running
 }
 
 export interface SendArgs {
@@ -140,7 +142,7 @@ export interface SendArgs {
   conversationId?: string;
   ttlS?: number;
   replyByS?: number | null; // how long before the ask gets chased; null = never, undefined = broker default
-  contextPtr?: { sessionId: string; transcriptPath: string; cwd: string };
+  contextPtr?: ContextPtr;
 }
 
 export class Client {
@@ -207,6 +209,7 @@ export class Client {
             body: args.body ?? "",
             conversationId: args.conversationId ?? null,
             ttlS: args.ttlS ?? null,
+            contextPtr: args.contextPtr ?? null, // an owner quote must survive a broker outage too
           }),
         );
         if (args.to !== "*") db.enqueue(id, args.to);
@@ -229,6 +232,16 @@ export class Client {
     // the broker returns, so later ops from this and sibling processes authorize.
     const res = await this.call("register", { alias, ...info }, alias);
     if (res && typeof res === "object" && typeof res.token === "string") writeToken(this.tokensDir, alias, res.token);
+    // The session this name came from must stop polling its mailbox. Its hooks read the
+    // binding on every turn, and the shared token file would let them keep taking the mail.
+    if (res?.replaced && typeof res.previousSessionId === "string") clearAliasForSession(res.previousSessionId);
+    return res;
+  }
+  /** Give up a name for good: its row and token go, unless mail is still waiting in it. */
+  async release(alias: string): Promise<any> {
+    const res = await this.call("release", { alias }, alias);
+    clearAliasEverywhere(alias);
+    if (res?.removed) rmSync(tokenFile(this.tokensDir, alias), { force: true });
     return res;
   }
   heartbeat(alias: string): Promise<any> {

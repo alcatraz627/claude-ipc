@@ -16,6 +16,7 @@ export type Op =
   | "register"
   | "heartbeat"
   | "leave"
+  | "release"
   | "send"
   | "check"
   | "deliver"

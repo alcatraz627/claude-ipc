@@ -6,6 +6,8 @@
  * That split is what lets one broadcast carry an independent state per recipient.
  */
 
+import type { OwnerQuote } from "./ownerProof.ts";
+
 export type Kind = "inform" | "query" | "request" | "response";
 export type Status = "ok" | "error";
 export type ErrorCode = "timeout" | "no_peer" | "declined" | "ghosted" | "internal";
@@ -25,6 +27,11 @@ export interface ContextPtr {
   sessionId: string;
   transcriptPath: string;
   cwd: string;
+  // The owner's own words and the turn they came from, for a receiver to re-check.
+  // Travels here so it round-trips through every backend without a schema change.
+  ownerQuote?: OwnerQuote;
+  // Set when the `user` sentinel sent from a real terminal. A label, not a proof.
+  ownerTerminal?: boolean;
 }
 
 export interface Message {
