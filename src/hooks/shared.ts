@@ -183,7 +183,7 @@ export function formatMessages(messages: InMsg[], self: string): string {
   // The trust rail rides along only when something is being ASKED of this session.
   // An inform or a response wants nothing from it, and a safety paragraph stapled to
   // every "fyi" is how a safety paragraph stops being read.
-  const owed = messages.some((m) => m.kind === "query" || m.kind === "request");
+  const owed = messages.some((m) => owesReply(m));
   const stale = settled.length
     ? [`${settled.length} stale chase notice${settled.length > 1 ? "s" : ""} for asks already settled — folded, nothing to do.`]
     : [];

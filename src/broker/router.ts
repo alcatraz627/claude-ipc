@@ -21,6 +21,7 @@ import {
   withinProject,
 } from "../projectAddress.ts";
 import { HUB_CONTRACT_VERSION, PROTOCOL_VERSION, type Request, type Response } from "../protocol.ts";
+import { owesReply } from "../owed.ts";
 import type { StorageBackend } from "../storage/base.ts";
 import type { Registry } from "./registry.ts";
 
@@ -359,9 +360,12 @@ export class Router {
     // A directed query/request opens an awaiting (no auto-timeout unless a ttl was
     // given). The reply-by deadline resolves HERE, not in the CLI, so an MCP ask or
     // a stale compiled binary still gets chased; `replyByS: null` = the sender
-    // opted out, undefined = they didn't say, so they get the default.
+    // opted out, undefined = they didn't say, so they get the default. An inform to
+    // one peer that asks a question is chased the same way; an inform to a project
+    // stays information for everyone, so it opens nothing.
     let replyBy: number | null = null;
-    if (a.to !== "*" && (a.kind === "query" || a.kind === "request")) {
+    const asksPeer = a.kind === "inform" && !isProjectAddress(a.to) && owesReply(msg);
+    if (a.to !== "*" && (a.kind === "query" || a.kind === "request" || asksPeer)) {
       const ttl = a.ttlS ?? this.defaultTtlS;
       replyBy = a.replyByS === undefined ? this.defaultReplyByS : a.replyByS;
       this.backend.openAwaiting(msg.id, ttl !== null ? this.now() + ttl : null, replyBy, this.now());
@@ -1140,7 +1144,7 @@ export class Router {
       // Owed = an ask whose origin still sits pending in the session's boxes (the
       // same rule the `owed` verb applies); ask_state carries the ledger's word.
       const owed = pendingMsgs
-        .filter((m) => m.kind === "query" || m.kind === "request")
+        .filter((m) => owesReply(m))
         .map((m) => {
           const aw = this.backend.getAwaiting(m.id);
           return {

@@ -143,7 +143,7 @@ export async function main(): Promise<void> {
     }
     // Whether anyone waits on an ask lives on the broker's ledger, not on the message.
     // Should this look-up fail, every ask stays owed, as it would with no flag at all.
-    if (pending.some((m) => m.kind === "request" || m.kind === "query")) {
+    if (pending.some((m) => owesReply(m))) {
       try {
         markReplyWindows(pending, await client.digest(input.cwd ?? process.cwd()));
       } catch {

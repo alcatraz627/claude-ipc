@@ -223,9 +223,11 @@ export class MemoryBackend implements StorageBackend {
 
   originOf(corrId: string): Message | null {
     const m = this.get(corrId);
-    // Only a query/request opens a correlation — you can't reply-correlate to a
-    // response or an inform.
-    return m && (m.kind === "query" || m.kind === "request") ? m : null;
+    // A query/request opens a correlation, and so does an inform that asked a peer a
+    // question (it was given an awaiting row at send). A response never does.
+    if (!m) return null;
+    if (m.kind === "query" || m.kind === "request") return m;
+    return m.kind === "inform" && this.awaiting.has(corrId) ? m : null;
   }
 
   saveRegistry(entries: RegistryEntry[]): void {
