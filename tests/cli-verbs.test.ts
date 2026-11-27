@@ -100,6 +100,23 @@ describe("CLI verbs: show / owed / feedback", () => {
     expect(lines.join("\n")).toContain("nothing owed");
   });
 
+  test("owed skips a registered service's notice but still lists a real peer's question", async () => {
+    const c = new Client(sock);
+    const me = uniq("cv-me");
+    const svc = uniq("cv-svc");
+    const peer = uniq("cv-peer");
+    await c.register(me, { sessionId: uniq("sid"), cwd: "/me" });
+    await c.register(svc, { sessionId: `svc:${svc}`, cwd: "/svc", service: true });
+    await c.register(peer, { sessionId: uniq("sid"), cwd: "/p" });
+    await c.send({ from: svc, to: me, kind: "request", body: "decision page x answered. Read it" });
+    await c.send({ from: peer, to: me, kind: "inform", body: "Pushed the fix. Can you check the migration?" });
+
+    expect(await run(["owed", "--as", me], { socketPath: sock })).toBe(0);
+    const outAll = lines.join("\n");
+    expect(outAll).not.toContain(`owes ${svc}`);
+    expect(outAll).toContain(`owes ${peer} · inform`);
+  });
+
   test("feedback files a [feedback] inform to the maintainer address; empties refused", async () => {
     const c = new Client(sock);
     const sender = uniq("cv-fb");

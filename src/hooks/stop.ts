@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "../client.ts";
 import { config } from "../config.ts";
+import { owesReply } from "../owed.ts";
 import { aliasFor, emitContext, readHookInput } from "./shared.ts";
 
 interface Ask {
@@ -22,6 +23,7 @@ interface Ask {
   body: string;
   toAlias?: string;
   replyByS?: number | null;
+  contextPtr?: { sessionId?: string } | null;
 }
 
 interface OwedRow {
@@ -72,7 +74,7 @@ function blockReason(fresh: Ask[], self: string): string {
   const more = fresh.length > 1 ? ` (+${fresh.length - 1} more waiting)` : "";
   const decline = m.kind === "request" ? ", or ipc_accept / decline it" : "";
   return (
-    `${m.fromAlias} sent you a ${m.kind} you haven't answered${more}: "${preview(m.body)}" (${m.id}). ` +
+    `${m.fromAlias} sent you ${m.kind === "inform" ? "an" : "a"} ${m.kind} you haven't answered${more}: "${preview(m.body)}" (${m.id}). ` +
     `Reply with: claude-ipc reply ${m.id} --from ${self} "<your answer>"${decline}. ` +
     `This turn-end reminder fires once for this message.`
   );
@@ -81,14 +83,15 @@ function blockReason(fresh: Ask[], self: string): string {
 /**
  * Decide the turn-end push from this session's pending mail — the pure core.
  *
- * Only a request/query is worth turning a session around for; an inform never
- * blocks. Nor does a request sent with --no-reply-expected: it wakes the session
+ * Only an ask is worth turning a session around for: a request/query, or an inform
+ * that holds a question. Never one from a machine sender (a service announcing a
+ * result), and never a request sent with --no-reply-expected: it wakes the session
  * to do something, and nobody is waiting on an answer. A waiting ask blocks the
  * turn exactly once (`wasBlocked` reports which ids already fired), then degrades
  * to a quiet reminder so we never fight the platform's consecutive-block cap.
  */
 export function decidePush(pending: Ask[], self: string, wasBlocked: (id: string) => boolean): PushDecision {
-  const asks = pending.filter((m) => (m.kind === "request" || m.kind === "query") && m.replyByS !== null);
+  const asks = pending.filter((m) => owesReply(m) && m.replyByS !== null);
   if (asks.length === 0) return { kind: "none" };
   const fresh = asks.filter((m) => !wasBlocked(m.id));
   if (fresh.length > 0) return { kind: "block", reason: blockReason(fresh, self), mark: fresh.map((m) => m.id) };

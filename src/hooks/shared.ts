@@ -13,6 +13,7 @@ import { deriveAlias, readAliasForSession, sanitizeAlias } from "../aliasStore.t
 import { authorityVerdict, USER_SENTINEL } from "../authority.ts";
 import type { Client } from "../client.ts";
 import { config } from "../config.ts";
+import { owesReply } from "../owed.ts";
 import type { ContextPtr } from "../models.ts";
 
 /**
@@ -221,7 +222,7 @@ export async function bootDigest(client: Client, self: string, sessionId: string
       try {
         const box = (await client.check(alias, false)) as { messages?: InMsg[] };
         for (const m of box.messages ?? []) {
-          if (m.kind !== "query" && m.kind !== "request") continue;
+          if (!owesReply(m)) continue;
           owed.push(`  ${m.kind} from ${neutralizeFrame(m.fromAlias)} — reply with: claude-ipc reply ${m.id} --from ${alias}`);
         }
       } catch {

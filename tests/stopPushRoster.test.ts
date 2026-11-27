@@ -83,6 +83,23 @@ describe("P2 · Stop-hook turn-end push (V7)", () => {
   test("V7 · nothing pending → no push", () => {
     expect(decidePush([], "me", never).kind).toBe("none");
   });
+
+  test("a request from a machine sender (decision-page server) never holds the turn", () => {
+    const notice = { ...ask("n1", "request", "dp-server", "decision page x answered"), contextPtr: { sessionId: "svc:dp-server" } };
+    expect(decidePush([notice], "me", never).kind).toBe("none");
+    const real = ask("r1", "request", "backend");
+    const d = decidePush([notice, real], "me", never);
+    expect(d.kind).toBe("block");
+    if (d.kind === "block") expect(d.mark).toEqual(["r1"]); // the real peer still counts
+  });
+
+  test("an inform that holds a question holds the turn, once, in plain words", () => {
+    const q = ask("i1", "inform", "backend", "Pushed the fix. Can you check the migration?");
+    const d = decidePush([q], "me", never);
+    expect(d.kind).toBe("block");
+    if (d.kind === "block") expect(d.reason).toContain("backend sent you an inform you haven't answered");
+    expect(decidePush([q], "me", (id) => id === "i1").kind).toBe("remind");
+  });
 });
 
 // P2 — ambient awareness. The roster shows who else is registered so a session can

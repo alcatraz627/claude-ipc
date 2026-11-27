@@ -20,6 +20,7 @@ import { config } from "./config.ts";
 import { markOrphanShown, orphanAlreadyShown, TRUST_RAIL } from "./hooks/shared.ts";
 import { humanAge, type ContextPtr } from "./models.ts";
 import { monitorSnapshot } from "./monitor.ts";
+import { owesReply, type OwedCandidate } from "./owed.ts";
 import { findOwnerQuote, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
 import { resolveSessionPid } from "./sessionPid.ts";
 
@@ -61,6 +62,9 @@ function resolveSelfAlias(): string | undefined {
 }
 
 type FlagValue = string | boolean;
+
+/** One mailbox row as the `owed` verb reads it. */
+type OwedMsg = OwedCandidate & { id: string; ts: number };
 
 /**
  * How long the sender is willing to wait: `5m`, `90s`, a bare number of seconds, or
@@ -1176,9 +1180,9 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         const owedLines: string[] = [];
         for (const alias of mine) {
           try {
-            const box = (await client.check(alias, false)) as { messages: { id: string; kind: string; fromAlias: string; body: string; ts: number }[] };
+            const box = (await client.check(alias, false)) as { messages: OwedMsg[] };
             for (const m of box.messages ?? []) {
-              if (m.kind !== "query" && m.kind !== "request") continue;
+              if (!owesReply(m)) continue;
               owedLines.push(
                 `${alias} owes ${m.fromAlias} · ${m.kind} ${m.id} · ${humanAge(m.ts, nowS)} old · reply: claude-ipc reply ${m.id} --from ${alias} "<answer>"\n    ${m.body.slice(0, 100).replace(/\n/g, " ")}`,
               );
@@ -1189,9 +1193,9 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           }
         }
         try {
-          const proj = (await client.checkProject(process.cwd(), false, self)) as { messages: { id: string; kind: string; fromAlias: string; body: string; ts: number }[] };
+          const proj = (await client.checkProject(process.cwd(), false, self)) as { messages: OwedMsg[] };
           for (const m of proj.messages ?? []) {
-            if (m.kind !== "query" && m.kind !== "request") continue;
+            if (!owesReply(m)) continue;
             owedLines.push(
               `this project owes ${m.fromAlias} · ${m.kind} ${m.id} · ${humanAge(m.ts, nowS)} old · first to reply settles it`,
             );
