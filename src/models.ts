@@ -32,6 +32,9 @@ export interface ContextPtr {
   ownerQuote?: OwnerQuote;
   // Set when the `user` sentinel sent from a real terminal. A label, not a proof.
   ownerTerminal?: boolean;
+  // Set by the broker when the sender sent an inform with --expect-reply: the sender
+  // wants an answer, so the recipient owes one like for a query.
+  expectReply?: boolean;
 }
 
 export interface Message {

@@ -24,6 +24,29 @@ claude-ipc prune --offline-for 30m         # drop dead peers from the roster
 The broker runs as the compiled binary (`dist/claude-ipc serve` via launchd), so
 `bun run build` updates the broker and CLI together — no source/dist drift.
 
+## Asking, and making sure it gets answered
+
+A `query` or `request` is owed: the recipient's turn-end hook keeps it in front of
+them until they reply, and the broker nudges them once if it stays quiet. A plain
+`inform` is not owed, which is right for an FYI and wrong when you actually want an
+answer. Two things cover that gap:
+
+- An inform with a question mark in it is already owed, and `send` says so.
+- For anything else, pass `--expect-reply` and the inform is owed exactly like a
+  query. `--follow-up 10m` (the same setting as `--reply-by`) picks how long to wait
+  before the recipient is nudged once more. Default is 5m.
+
+```
+claude-ipc send --to backend --expect-reply --follow-up 10m "migration is pushed, tell me when it has run"
+claude-ipc sent <msg-id>      # "reply: still owed, follow-up sent to them" / "answered"
+```
+
+If an inform sounds like an ask ("please confirm", "let me know") but has no `?` and
+no flag, `send` prints a warning and sends it unchanged. It never turns an inform
+into an ask behind your back. `--expect-reply` needs one recipient or a project lane,
+and a broker started before this flag existed will not honour it, in which case
+`send` prints a `WARNING` instead of pretending it worked.
+
 ## The idea in one breath
 
 Each `claude` session registers an alias (`frontend`, `backend`, …) and gets a

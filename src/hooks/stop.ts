@@ -5,7 +5,8 @@
  * who is alive stays fresh. It then does the turn-end push: if a peer's
  * request/query is still waiting, it blocks the turn once — the session gets one
  * nudge to reply before going idle, then never blocks on that message again.
- * Informs never block. Like the other hooks it is best-effort and never blocks on
+ * A plain inform never blocks; an inform that asks a question, or was sent with
+ * --expect-reply, counts as an ask (see owed.ts). Like the other hooks it is best-effort and never blocks on
  * a downed broker.
  */
 

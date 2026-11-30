@@ -14,7 +14,7 @@ export interface OwedCandidate {
   kind: string;
   fromAlias: string;
   body: string;
-  contextPtr?: { sessionId?: string } | null;
+  contextPtr?: { sessionId?: string; expectReply?: boolean } | null;
 }
 
 // Senders that announce state rather than ask for work, for the case where a message
@@ -37,21 +37,47 @@ const NO_REPLY_WORDS = /\b(no reply (is )?(needed|expected|required)|no response
  */
 export function holdsQuestion(body: string): boolean {
   if (NO_REPLY_WORDS.test(body)) return false;
-  const prose = body
+  return /\?(\s|$)/.test(proseOf(body));
+}
+
+/** The body with code, inline code and links blanked out, so only the author's own words remain. */
+function proseOf(body: string): string {
+  return body
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`[^`]*`/g, " ")
     .replace(/https?:\/\/\S+/g, " ");
-  return /\?(\s|$)/.test(prose);
+}
+
+// Phrases that ask the reader for something without a question mark. Deliberately narrow:
+// this only drives a warning to the sender, never an obligation, so a miss is cheap and a
+// false hit is a nag.
+const ASK_PHRASES =
+  /\b(please (confirm|let me know|reply|respond|advise|answer|tell me|check|review)|let me know|can you|could you|would you|do you (know|want|have)|any (update|thoughts)|waiting (on|for) (you|your)|your (call|decision|thoughts|go-ahead)|need (you to|your (answer|input|ok|approval|confirmation)))\b/i;
+
+/**
+ * True when an inform reads like it wants an answer but holds no question mark, so
+ * nothing records it as owed. The sender gets a warning, never a silent conversion.
+ * A "?" is not tested here: those informs are already owed (see holdsQuestion).
+ */
+export function holdsAskPhrase(body: string): boolean {
+  if (NO_REPLY_WORDS.test(body)) return false;
+  return ASK_PHRASES.test(proseOf(body));
+}
+
+/** True when the sender sent an inform with --expect-reply, so an answer is owed whatever the wording. */
+export function expectsReply(m: Pick<OwedCandidate, "kind" | "contextPtr">): boolean {
+  return m.kind === "inform" && m.contextPtr?.expectReply === true;
 }
 
 /**
  * Does this message leave the recipient owing an answer?
  *
- * A query or request does, unless a machine sent it. An inform does only when it holds
- * a question. Responses and the rest never do.
+ * A query or request does, unless a machine sent it. An inform does when it holds a
+ * question, or when its sender asked for a reply with --expect-reply. Responses and the
+ * rest never do.
  */
 export function owesReply(m: OwedCandidate): boolean {
   if (isMachineSender(m)) return false;
   if (m.kind === "query" || m.kind === "request") return true;
-  return m.kind === "inform" && holdsQuestion(m.body);
+  return m.kind === "inform" && (expectsReply(m) || holdsQuestion(m.body));
 }

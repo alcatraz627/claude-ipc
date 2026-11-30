@@ -143,6 +143,7 @@ export interface SendArgs {
   ttlS?: number;
   replyByS?: number | null; // how long before the ask gets chased; null = never, undefined = broker default
   contextPtr?: ContextPtr;
+  expectReply?: boolean; // an inform the sender wants answered: the recipient owes a reply, like for a query
 }
 
 export class Client {

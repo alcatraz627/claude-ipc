@@ -246,6 +246,7 @@ export class Router {
       ttlS?: number;
       replyByS?: number | null; // null = opted out; undefined = use the default
       contextPtr?: ContextPtr;
+      expectReply?: boolean; // an inform the sender wants answered: owed like a query
     };
     if (!a.from || !a.to) return fail("bad_args", "send needs from + to");
     // "ipc" has no token, so requireOwner can't protect it — but it IS the broker's
@@ -281,6 +282,14 @@ export class Router {
           ? ' — to ANSWER a query/request use "claude-ipc reply <id> --from <you>", not send --kind response'
           : "";
       return fail("bad_args", `kind must be inform|query|request, got ${String(a.kind)}${hint}`);
+    }
+    // A query or request is already owed, so the flag only means something on an inform.
+    const expectReply = a.expectReply === true && a.kind === "inform";
+    if (expectReply && a.to === "*") {
+      return fail(
+        "bad_args",
+        "--expect-reply needs one named recipient or a project lane: a broadcast has nobody to chase. Nothing was sent.",
+      );
     }
 
     // A project address needs no registered peer — the mailbox IS the address,
@@ -318,9 +327,20 @@ export class Router {
     // A service's own row is the source of its label, so a receiver can tell a tool from
     // a session without trusting anything the sender wrote about itself.
     const sender = this.registry.get(a.from);
-    const contextPtr: ContextPtr | null = sender?.service
+    let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...a.contextPtr, sessionId: sender.sessionId }
       : (a.contextPtr ?? null);
+    // The flag rides on the message itself, so every reader that asks "is this owed?"
+    // (the turn-end hook, the owed verb, the digest) sees it without a second lookup.
+    if (expectReply) {
+      contextPtr = {
+        transcriptPath: "",
+        cwd: sender?.cwd ?? "",
+        ...contextPtr,
+        sessionId: contextPtr?.sessionId ?? sender?.sessionId ?? "",
+        expectReply: true,
+      };
+    }
 
     const id = this.newId();
     // A directed query/request opens a thread: stamp it with a conversationId
@@ -361,11 +381,14 @@ export class Router {
     // given). The reply-by deadline resolves HERE, not in the CLI, so an MCP ask or
     // a stale compiled binary still gets chased; `replyByS: null` = the sender
     // opted out, undefined = they didn't say, so they get the default. An inform to
-    // one peer that asks a question is chased the same way; an inform to a project
-    // stays information for everyone, so it opens nothing.
+    // one peer that asks a question is chased the same way, and so is any inform sent
+    // with --expect-reply. A plain inform to a project stays information for everyone,
+    // so it opens nothing.
     let replyBy: number | null = null;
-    const asksPeer = a.kind === "inform" && !isProjectAddress(a.to) && owesReply(msg);
-    if (a.to !== "*" && (a.kind === "query" || a.kind === "request" || asksPeer)) {
+    let opened = false;
+    const owedInform = a.kind === "inform" && owesReply(msg) && (expectReply || !isProjectAddress(a.to));
+    if (a.to !== "*" && (a.kind === "query" || a.kind === "request" || owedInform)) {
+      opened = true;
       const ttl = a.ttlS ?? this.defaultTtlS;
       replyBy = a.replyByS === undefined ? this.defaultReplyByS : a.replyByS;
       this.backend.openAwaiting(msg.id, ttl !== null ? this.now() + ttl : null, replyBy, this.now());
@@ -382,6 +405,9 @@ export class Router {
       conversationId,
       replyByS: replyBy,
       releaseAfterS: replyBy === null ? null : replyBy + this.finalGraceS,
+      // Whether the broker recorded an answer as owed, so a sender can tell a flag the
+      // broker honoured from one it dropped (an older broker does not know --expect-reply).
+      owed: opened,
       recipient: rec ? { status: rec.status, lastSeen: rec.lastSeen } : undefined,
     });
   }
@@ -1274,8 +1300,18 @@ export class Router {
     const message = this.backend.get(a.msgId);
     if (!message) return fail("not_found", `no message ${a.msgId}`);
     const strip = this.stripForCaller(req, a.operator === true);
+    const aw = this.backend.getAwaiting(a.msgId);
     return ok({
       message: strip(message),
+      // The sender's view of an answer still owed: open, answered or parked, and whether
+      // the follow-up has gone out. Null when nothing was ever owed on this message.
+      awaiting: aw
+        ? {
+            state: !aw.closed ? "open" : (aw.closedReason ?? "parked"),
+            replyByS: aw.replyByS,
+            followUp: (["none", "sent", "final"] as const)[aw.nudgedStage],
+          }
+        : null,
       deliveries: this.backend.deliveriesFor(a.msgId),
       responses: this.backend
         .history({})

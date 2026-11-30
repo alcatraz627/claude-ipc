@@ -20,7 +20,7 @@ import { config } from "./config.ts";
 import { markOrphanShown, orphanAlreadyShown, TRUST_RAIL } from "./hooks/shared.ts";
 import { humanAge, type ContextPtr } from "./models.ts";
 import { monitorSnapshot } from "./monitor.ts";
-import { owesReply, type OwedCandidate } from "./owed.ts";
+import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
 import { findOwnerQuote, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
 import { resolveSessionPid } from "./sessionPid.ts";
 
@@ -178,7 +178,7 @@ function parseDuration(s: string): number | null {
 
 // Presence-only flags: never consume the following token as a value, so they can
 // sit anywhere on the line (e.g. `reply <id> --from x --partial <body...>`).
-const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover"]);
+const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply"]);
 
 function parse(argv: string[]): { cmd: string; positional: string[]; flags: Record<string, FlagValue> } {
   const cmd = argv[0] ?? "help";
@@ -212,7 +212,7 @@ const USAGE = `claude-ipc — cross-session messaging
   release <alias>            (give up a name for good; its row stays offline only while mail waits in it)
   send   --to <b> | --to-project <dir|name> [--from <a>] [--source <tool>] [--quote "<owner's words>"]
          [--kind inform|query|request] [--ttl N]
-         [--reply-by 5m|90s|none] [--no-reply-expected] <body...> | --body-file <path>
+         [--expect-reply] [--reply-by|--follow-up 5m|90s|none] [--no-reply-expected] <body...> | --body-file <path>
                              (--body-file: read the body from a file, byte-exact — use it when the
                               body has backticks, quotes, or $() the shell would eat.)
                              (--source: send as a tool outside any session, such as a browser extension.
@@ -224,6 +224,11 @@ const USAGE = `claude-ipc — cross-session messaging
                               They get nudged at that mark; 10m later you're told nobody answered and
                               may act without one — the ask stays open and a late reply still reaches
                               you. Default 5m. Sending the LAST message in a chain? --no-reply-expected)
+                             (--expect-reply: make an INFORM owed, so the recipient's turn-end hook keeps it
+                              in front of them until they answer, as for a query. An inform that holds a
+                              "?" is already owed; use this when it has none. --follow-up is --reply-by
+                              under the name that fits: when to re-surface it once if still unanswered.
+                              See later whether it is still open: claude-ipc sent <msg-id>)
                              (--from auto-inferred from THIS session's alias; --kind defaults to inform;
                               project mail waits for ANY session working in that directory tree)
   reply  <corr-id> [--from <alias>] [--status error] [--partial] <body...>
@@ -272,7 +277,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   release: [],
   verify: ["json"],
   "claim-check": ["from"],
-  send: ["to", "to-project", "from", "source", "quote", "kind", "ttl", "reply-by", "no-reply-expected", "body", "body-file"],
+  send: ["to", "to-project", "from", "source", "quote", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "no-reply-expected", "body", "body-file"],
   reply: ["from", "corr", "status", "partial", "body", "body-file"],
   inbox: ["alias", "consume", "project"],
   count: ["alias", "project", "cursor", "unseen"],
@@ -629,9 +634,21 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           console.error(`--ttl wants a duration like 60, 90s, 5m, or 1h. Got: ${String(flags.ttl)}`);
           return 2;
         }
-        const replyBy = parseReplyBy(flags["reply-by"], flags["no-reply-expected"] === true);
+        // --follow-up is --reply-by under the name that fits an expect-reply inform; two
+        // answers to one question is a contradiction, not a merge.
+        if (flags["follow-up"] !== undefined && flags["reply-by"] !== undefined) {
+          console.error(`--follow-up and --reply-by are the same setting. Pass one. NOTHING WAS SENT.`);
+          return 2;
+        }
+        const expectReply = flags["expect-reply"] === true;
+        if (expectReply && flags["no-reply-expected"] === true) {
+          console.error(`--expect-reply and --no-reply-expected say opposite things. Pass one. NOTHING WAS SENT.`);
+          return 2;
+        }
+        const replyByFlag = flags["reply-by"] ?? flags["follow-up"];
+        const replyBy = parseReplyBy(replyByFlag, flags["no-reply-expected"] === true);
         if (replyBy === "bad") {
-          console.error(`--reply-by wants a duration like 5m / 90s, or "none". Got: ${String(flags["reply-by"])}`);
+          console.error(`--reply-by / --follow-up wants a duration like 5m / 90s, or "none". Got: ${String(replyByFlag)}`);
           return 2;
         }
         const fileBody = bodyFromFile(flags["body-file"]);
@@ -664,6 +681,7 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
             ttlS: ttlSeconds, // already number | undefined; "bad" returned above
             replyByS: replyBy,
             contextPtr,
+            ...(expectReply ? { expectReply: true } : {}),
           });
         } catch (e) {
           // The broker accepts a send to any known alias (even offline — the mail
@@ -720,10 +738,28 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           msgId?: string;
           replyByS?: number | null;
           releaseAfterS?: number | null;
+          owed?: boolean;
           recipient?: { status: string; lastSeen: number };
         };
-        if (sent.msgId && (kind === "query" || kind === "request")) {
+        if (sent.msgId && (kind === "query" || kind === "request" || (kind === "inform" && sent.owed === true))) {
           console.error(replyByContract(sent.msgId, to, sent.replyByS ?? null, sent.releaseAfterS ?? null));
+        }
+        if (kind === "inform" && sent.msgId) {
+          if (expectReply && sent.owed !== true) {
+            // Never let a dropped flag read as a working one. The usual cause is a broker
+            // that predates --expect-reply and needs a restart; a service sender or a
+            // broker that was down (degraded send) lands here too.
+            console.error(
+              `WARNING: --expect-reply was NOT recorded, so ${to} does not owe a reply to ${sent.msgId}. ` +
+                `The broker may predate this flag (restart it), or this sender is a service. Send it as --kind query to be sure.`,
+            );
+          } else if (!expectReply && sent.owed !== true && to !== "*" && holdsAskPhrase(sendBody)) {
+            console.error(
+              `warning: this inform reads like it wants an answer, but an inform with no question mark is not owed, ` +
+                `so nobody will chase ${to} for one. To make it owed, resend with --expect-reply (and --follow-up 10m to ` +
+                `choose when it is re-surfaced), or use --kind query. If no answer is needed, ignore this.`,
+            );
+          }
         }
         // send-success means the broker took it, not that they saw it. Point at the
         // delivery view so the sender can check rather than hand-annotate "sent not
@@ -1072,6 +1108,7 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           message?: { id: string; fromAlias: string; toAlias: string };
           deliveries?: { toAlias: string; state: string; ts: number }[];
           responses?: { fromAlias: string; terminal: boolean }[];
+          awaiting?: { state: string; replyByS: number | null; followUp: string } | null;
         };
         if (!st.message) {
           console.error(`no message ${msgId}`);
@@ -1126,6 +1163,24 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           out(`  ${d.toAlias} (${liveness(d.toAlias)}) — ${label[d.state] ?? d.state}${note}${replied}`);
         }
         if (!deliveries.length) out("  (no delivery records — was it sent to a project mailbox or a broadcast?)");
+        if (st.awaiting) {
+          const aw = st.awaiting;
+          const followUp =
+            aw.replyByS === null
+              ? "no follow-up, you opted out"
+              : aw.followUp === "sent"
+              ? "follow-up sent to them"
+              : aw.followUp === "final"
+                ? "follow-up and last call sent, you may proceed without an answer"
+                : "follow-up not due yet";
+          out(
+            aw.state === "open"
+              ? `  reply: still owed, ${followUp}`
+              : aw.state === "responded"
+                ? `  reply: answered`
+                : `  reply: ${aw.state}, ${followUp} (a late reply still reaches you)`,
+          );
+        }
         return 0;
       }
       case "show": {
