@@ -25,6 +25,8 @@ const dir = mkdtempSync(join(tmpdir(), "ipc-owner-card-"));
 const keys = join(dir, "keys");
 let priv: KeyObject;
 let savedKeys: string;
+// The config is read-only to the program; the test points it at a scratch key folder.
+const writable = config as { ownerKeysDir: string };
 
 beforeAll(() => {
   mkdirSync(keys, { recursive: true });
@@ -32,10 +34,10 @@ beforeAll(() => {
   priv = pair.privateKey;
   writeFileSync(join(keys, "day.pem"), pair.publicKey.export({ type: "spki", format: "pem" }));
   savedKeys = config.ownerKeysDir;
-  config.ownerKeysDir = keys;
+  writable.ownerKeysDir = keys;
 });
 afterAll(() => {
-  config.ownerKeysDir = savedKeys;
+  writable.ownerKeysDir = savedKeys;
   rmSync(dir, { recursive: true, force: true });
 });
 
