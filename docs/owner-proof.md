@@ -58,7 +58,7 @@ A signed card is shown as `owner card verified`, with no confirm line and no pee
 
 - the signature matches an installed key
 - the card has not expired
-- the message text ends with the exact text that was signed
+- the whole message is the signed text under the one heading frontdesk writes, with nothing before or after it
 - the message came from the `user` mailbox
 - the card names the reading session, or a project folder the session works in
 

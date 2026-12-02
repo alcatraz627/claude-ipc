@@ -8,7 +8,7 @@
 
 import { createHash, createPublicKey, createVerify } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { OwnerCard } from "./models.ts";
 
 const KEY_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -55,8 +55,16 @@ export function verifyOwnerCard(card: OwnerCard, ctx: CardContext): CardCheck {
   if (!sig || typeof sig.value !== "string") return { ok: false, code: "unsigned", detail: "the card carries no signature" };
   if (sig.alg !== "ES256") return { ok: false, code: "bad_alg", detail: "only ES256 signatures are accepted" };
   if (typeof sig.key_id !== "string" || !KEY_ID.test(sig.key_id)) return { ok: false, code: "bad_key_name", detail: "the key name is not valid" };
-  if (typeof card.text !== "string" || typeof card.created !== "number" || typeof card.expires !== "number" || typeof card.nonce !== "string") {
-    return { ok: false, code: "incomplete", detail: "the card is missing a signed field" };
+  const textOrNone = (v: unknown): boolean => v === null || v === undefined || typeof v === "string";
+  if (
+    typeof card.id !== "string" || typeof card.verb !== "string" || typeof card.text !== "string" || typeof card.created !== "number" ||
+    typeof card.expires !== "number" || typeof card.nonce !== "string" || !textOrNone(card.project) || !textOrNone(card.session)
+  ) {
+    return { ok: false, code: "incomplete", detail: "the card is missing a signed field, or one has the wrong type" };
+  }
+  // Broken Unicode hashes the same as its replacement character, so two different texts could share a signature.
+  if (![card.id, card.verb, card.text, card.nonce, card.project ?? "", card.session ?? ""].every((s) => s.isWellFormed())) {
+    return { ok: false, code: "bad_text", detail: "a signed field holds broken Unicode" };
   }
   const file = join(ctx.keysDir, `${sig.key_id}.pem`);
   if (!existsSync(file)) return { ok: false, code: "unknown_key", detail: `no owner key called ${sig.key_id} is installed` };
@@ -70,7 +78,10 @@ export function verifyOwnerCard(card: OwnerCard, ctx: CardContext): CardCheck {
     return { ok: false, code: "unreadable", detail: "the signature or the installed key could not be read" };
   }
   if (card.expires <= ctx.now) return { ok: false, code: "expired", detail: "the card has passed its expiry time" };
-  if (!ctx.body.endsWith(`\n\n${card.text}`) && ctx.body !== card.text) return { ok: false, code: "body_differs", detail: "the message text is not the text that was signed" };
+  // The whole message must be the signed text under the one heading frontdesk writes, built
+  // here from signed fields. Matching only the ending would let unsigned words ride in front.
+  const heading = `Owner card ${card.id} (${card.verb})${card.project ? ` for ${basename(card.project)}` : ""}`;
+  if (ctx.body !== `${heading}\n\n${card.text}` && ctx.body !== card.text) return { ok: false, code: "body_differs", detail: "the message text is not the text that was signed" };
   if (card.session) {
     if (card.session !== ctx.self) return { ok: false, code: "other_session", detail: `the card was signed for session ${card.session}` };
     return { ok: true, keyId: sig.key_id, scope: `session ${card.session}` };

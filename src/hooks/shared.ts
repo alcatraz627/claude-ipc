@@ -102,8 +102,8 @@ interface InMsg {
  * These sit inside the ⟨…⟩ on purpose. A body is neutralized and cannot open a frame, so
  * a peer writing "owner quote verified" in its message cannot produce this.
  */
-function frameMarks(m: InMsg, self: string): { marks: string; detail: string | null; fromOwner: boolean } {
-  const verdict = authorityVerdict({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self });
+function frameMarks(m: InMsg, self: string, cwd?: string): { marks: string; detail: string | null; fromOwner: boolean } {
+  const verdict = authorityVerdict({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self, cwd });
   const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
   const marks = [...(isService ? ["service"] : []), ...(verdict ? [verdict.tag] : [])].map((w) => ` · ${w}`).join("");
   return { marks, detail: verdict ? neutralizeFrame(verdict.detail) : null, fromOwner: verdict?.tag === OWNER_CARD_VERIFIED };
@@ -161,7 +161,7 @@ function neutralizeFrame(text: string): string {
  * an agent that has to guess its own name guesses wrong, which is the failure that
  * left this whole subsystem deaf for weeks.
  */
-export function formatMessages(messages: InMsg[], self: string): string {
+export function formatMessages(messages: InMsg[], self: string, cwd?: string): string {
   // A chase for a settled ask is noise wearing a pending badge — fold those to a
   // count. A parked ask is still answerable (a late reply lands), so its chase
   // stays visible with that meaning attached rather than reading as a live alarm.
@@ -172,7 +172,7 @@ export function formatMessages(messages: InMsg[], self: string): string {
   const blocks = shown.map((m) => {
     const from = neutralizeFrame(m.fromAlias);
     const body = neutralizeFrame(m.body);
-    const { marks, detail, fromOwner } = frameMarks(m, self);
+    const { marks, detail, fromOwner } = frameMarks(m, self, cwd);
     if (fromOwner) ownerIds.add(m.id);
     if (m.kind === "response") {
       const err = m.status === "error" ? `[${m.errorCode}] ` : "";
@@ -318,14 +318,14 @@ export async function deliverContext(
     }
   }
   const blocks: string[] = [];
-  if (res.messages.length) blocks.push(formatMessages(res.messages, alias));
+  if (res.messages.length) blocks.push(formatMessages(res.messages, alias, projectDir));
   if (proj.length) blocks.push(formatProjectMessages(proj, projectDir!, alias));
   return blocks.length ? blocks.join("\n\n") : null;
 }
 
 /** Render project-addressed mail with its shared-ownership framing. */
 export function formatProjectMessages(messages: InMsg[], dir: string, self: string): string {
-  const body = formatMessages(messages, self).split("\n").slice(1); // reuse line rendering, swap the header
+  const body = formatMessages(messages, self, dir).split("\n").slice(1); // reuse line rendering, swap the header
   return [
     `claude-ipc · PROJECT mail for ${dir} — addressed to whoever works here, not to you personally. First to reply settles it for everyone; leave it if someone else is better placed.`,
     ...body,
