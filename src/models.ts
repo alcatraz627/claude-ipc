@@ -35,6 +35,22 @@ export interface ContextPtr {
   // Set by the broker when the sender sent an inform with --expect-reply: the sender
   // wants an answer, so the recipient owes one like for a query.
   expectReply?: boolean;
+  // A card the owner wrote away from the terminal, with its signature when it has one.
+  // Rides here for the same reason the quote does: no schema change in any backend.
+  card?: OwnerCard;
+}
+
+/** A short instruction from the owner, sent through frontdesk. Signed fields are optional on an unsigned card. */
+export interface OwnerCard {
+  id: string;
+  verb: string;
+  project?: string | null;
+  session?: string | null;
+  text?: string;
+  created: number;
+  expires: number | null;
+  nonce: string | null;
+  sig: { key_id: string; alg: string; value: string } | null;
 }
 
 export interface Message {

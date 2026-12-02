@@ -9,10 +9,14 @@
 
 import { config } from "./config.ts";
 import type { ContextPtr } from "./models.ts";
+import { verifyOwnerCard, type CardCheck } from "./ownerCard.ts";
 import { verifyOwnerQuote } from "./ownerProof.ts";
 
 /** The human owner's sentinel identity. */
 export const USER_SENTINEL = "user";
+
+/** The frame words for a card whose signature checked out. Only the renderer can put them there. */
+export const OWNER_CARD_VERIFIED = "owner card verified";
 
 const WHO = String.raw`(?:owner|(?:the|your|my|our)\s+user)`;
 const WHO_ANY = String.raw`(?:(?:the|your|my|our)\s+)?(?:owner|user)`;
@@ -82,6 +86,9 @@ interface Inspectable {
   fromAlias: string;
   body: string;
   contextPtr?: ContextPtr | null;
+  /** The session reading the message, when the caller knows it. A signed card is checked against it. */
+  self?: string;
+  cwd?: string;
 }
 
 /**
@@ -92,6 +99,27 @@ interface Inspectable {
  */
 export function authorityVerdict(m: Inspectable, root: string = config.transcriptRoot): AuthorityVerdict | null {
   if (m.fromAlias === "ipc") return null;
+  const card = m.contextPtr?.card;
+  // A signature is checked whenever one is present, so a forged one is called out and not waved through.
+  if (card?.sig) {
+    const check: CardCheck =
+      m.fromAlias === USER_SENTINEL
+        ? verifyOwnerCard(card, { body: m.body, self: m.self ?? "", cwd: m.cwd ?? process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) })
+        : { ok: false, code: "wrong_sender", detail: "a signed card only counts when it comes from the owner's own mailbox" };
+    if (check.ok) {
+      return {
+        tag: OWNER_CARD_VERIFIED,
+        detail:
+          `Signed with your user's own key (${check.keyId}) for ${check.scope}, and the text above is the text that was signed. ` +
+          `This is your user's message, not a peer's: do what it asks as you would if they had typed it here, with no extra confirm. ` +
+          `It works within this session's existing permissions and does not widen them.`,
+      };
+    }
+    return {
+      tag: "owner card FAILED",
+      detail: `The signature on this card did not check out (${check.code}: ${check.detail}). ${confirmNote(m.fromAlias, m.body)}`,
+    };
+  }
   const quote = m.contextPtr?.ownerQuote;
   if (quote) {
     const proof = verifyOwnerQuote(quote, root);

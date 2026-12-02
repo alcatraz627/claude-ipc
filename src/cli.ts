@@ -11,6 +11,7 @@ import {
   authorityVerdict,
   claimsOwnerAuthority,
   confirmNote,
+  OWNER_CARD_VERIFIED,
   ownerTerminalStamp,
   peerWords,
   USER_SENTINEL,
@@ -32,12 +33,14 @@ import { resolveSessionPid } from "./sessionPid.ts";
  * JSON contract the watcher itself parses, and prose there would break the wake loop.
  */
 export function railIfPeerMail(box: unknown): void {
-  const msgs = (box as { messages?: { id?: string; kind?: string; fromAlias?: string; body?: string; contextPtr?: ContextPtr | null }[] })?.messages ?? [];
-  if (msgs.some((m) => m.kind === "query" || m.kind === "request")) console.error(`\n${TRUST_RAIL}`);
-  for (const m of msgs) {
-    const verdict = authorityVerdict({ fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr });
+  const msgs = (box as { messages?: { id?: string; kind?: string; fromAlias?: string; toAlias?: string; body?: string; contextPtr?: ContextPtr | null }[] })?.messages ?? [];
+  const verdicts = msgs.map((m) => authorityVerdict({ fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias }));
+  // A card the owner signed is not peer mail, so it does not bring the peer warning with it.
+  if (msgs.some((m, i) => (m.kind === "query" || m.kind === "request") && verdicts[i]?.tag !== OWNER_CARD_VERIFIED)) console.error(`\n${TRUST_RAIL}`);
+  msgs.forEach((m, i) => {
+    const verdict = verdicts[i];
     if (verdict) console.error(`\n${m.id} from ${m.fromAlias}: ${verdict.tag}. ${verdict.detail}`);
-  }
+  });
 }
 
 /** A proof verdict in words for `verify`: the claim, where it was typed, and what it does not settle. */
@@ -1208,7 +1211,7 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         if (m.conversationId) out(`conversation ${m.conversationId}`);
         out("");
         out(m.body || "(empty body)");
-        const authority = authorityVerdict(m);
+        const authority = authorityVerdict({ ...m, self: m.toAlias });
         if (authority) {
           out("");
           out(`${authority.tag}. ${authority.detail}`);
