@@ -1,0 +1,34 @@
+{
+  "about": "Test vector for signed frontdesk cards. Sign `signed_bytes` (UTF-8) with ECDSA P-256 and SHA-256, DER-encode the signature, base64 it into sig.value.",
+  "rules": [
+    "signed_bytes is one line of JSON with exactly these keys in this order and no spaces: v, id, verb, project, session, text_sha256, created, expires, nonce",
+    "text_sha256 is the lowercase hex SHA-256 of the card text as UTF-8, exactly as sent",
+    "project and session are JSON null when absent; created and expires are whole seconds since 1970",
+    "the text must not start or end with white space, and the project path has no trailing slash",
+    "the POST body is the card fields plus sig: {key_id, alg: \"ES256\", value}"
+  ],
+  "card": {
+    "id": "vector-0001",
+    "verb": "task",
+    "project": "/Users/example/Code/alpha",
+    "session": null,
+    "text": "Add a retry to the uploader — three tries, then give up.",
+    "created": 1796250000,
+    "expires": 1796336400,
+    "nonce": "b3f1c2d4e5a60718293a4b5c6d7e8f90"
+  },
+  "text_sha256": "97720db5c34c48f82273e0844c29808783d94f1dc1d2f6a71f6089739af54409",
+  "signed_bytes": "{\"v\":1,\"id\":\"vector-0001\",\"verb\":\"task\",\"project\":\"/Users/example/Code/alpha\",\"session\":null,\"text_sha256\":\"97720db5c34c48f82273e0844c29808783d94f1dc1d2f6a71f6089739af54409\",\"created\":1796250000,\"expires\":1796336400,\"nonce\":\"b3f1c2d4e5a60718293a4b5c6d7e8f90\"}",
+  "sig": {
+    "key_id": "vector",
+    "alg": "ES256",
+    "value": "MEUCIFrPN1/CJ0Kc3FXjr8smp2gExMLv/3T74T6vaDQW1lDkAiEAsxA0wkmkwJjU0CXOgV172opZd0C3zPt4XiwlvL7G9Jw="
+  },
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpa5G4KWhPBhMFt+RW0hk55CMhY6B\nui9XhWvi/0zFOwIeqwNIgJ6BTys+0qvbltsw3JnhoDDCaq3lq02OtVuvrA==\n-----END PUBLIC KEY-----\n",
+  "server_answers": {
+    "accepted": 200,
+    "bad_signature_or_unknown_key": 422,
+    "expired": 409,
+    "nonce_used_by_another_card": 409
+  }
+}

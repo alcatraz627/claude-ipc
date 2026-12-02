@@ -38,6 +38,9 @@ export const config = {
   // Where Claude Code keeps session transcripts: the only place an owner quote is checked against.
   transcriptRoot:
     process.env.CLAUDE_IPC_TRANSCRIPT_ROOT || join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects"),
+  // The owner's public keys, one <name>.pem each: what a signed card is checked against.
+  // Frontdesk keeps them, so both read the same folder.
+  ownerKeysDir: process.env.CLAUDE_IPC_OWNER_KEYS || join(homedir(), ".frontdesk", "owner-keys"),
 
   // Default TTL for a directed query/request when the sender gives none. null
   // (the default) means it stays open until answered — set CLAUDE_IPC_DEFAULT_TTL_S

@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { deriveAlias, readAliasForSession, sanitizeAlias } from "../aliasStore.ts";
-import { authorityVerdict, USER_SENTINEL } from "../authority.ts";
+import { authorityVerdict, OWNER_CARD_VERIFIED, USER_SENTINEL } from "../authority.ts";
 import type { Client } from "../client.ts";
 import { config } from "../config.ts";
 import { owesReply } from "../owed.ts";
@@ -102,11 +102,11 @@ interface InMsg {
  * These sit inside the ⟨…⟩ on purpose. A body is neutralized and cannot open a frame, so
  * a peer writing "owner quote verified" in its message cannot produce this.
  */
-function frameMarks(m: InMsg): { marks: string; detail: string | null } {
-  const verdict = authorityVerdict({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr });
+function frameMarks(m: InMsg, self: string): { marks: string; detail: string | null; fromOwner: boolean } {
+  const verdict = authorityVerdict({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self });
   const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
   const marks = [...(isService ? ["service"] : []), ...(verdict ? [verdict.tag] : [])].map((w) => ` · ${w}`).join("");
-  return { marks, detail: verdict ? neutralizeFrame(verdict.detail) : null };
+  return { marks, detail: verdict ? neutralizeFrame(verdict.detail) : null, fromOwner: verdict?.tag === OWNER_CARD_VERIFIED };
 }
 
 /**
@@ -167,10 +167,13 @@ export function formatMessages(messages: InMsg[], self: string): string {
   // stays visible with that meaning attached rather than reading as a live alarm.
   const settled = messages.filter((m) => m.askState === "responded" || m.askState === "cancelled");
   const shown = messages.filter((m) => !settled.includes(m));
+  // A card the owner signed is their message, so the lines that call mail "a peer's" must not cover it.
+  const ownerIds = new Set<string>();
   const blocks = shown.map((m) => {
     const from = neutralizeFrame(m.fromAlias);
     const body = neutralizeFrame(m.body);
-    const { marks, detail } = frameMarks(m);
+    const { marks, detail, fromOwner } = frameMarks(m, self);
+    if (fromOwner) ownerIds.add(m.id);
     if (m.kind === "response") {
       const err = m.status === "error" ? `[${m.errorCode}] ` : "";
       const parked = m.askState === "parked" ? " (ask parked — sender released; a late answer still lands)" : "";
@@ -183,12 +186,18 @@ export function formatMessages(messages: InMsg[], self: string): string {
   // The trust rail rides along only when something is being ASKED of this session.
   // An inform or a response wants nothing from it, and a safety paragraph stapled to
   // every "fyi" is how a safety paragraph stops being read.
-  const owed = messages.some((m) => owesReply(m));
+  const owed = messages.some((m) => owesReply(m) && !ownerIds.has(m.id));
+  const peers = shown.length - ownerIds.size;
+  const whose = !ownerIds.size
+    ? "a peer sent these; you did not ask for them"
+    : peers
+      ? "your user signed the ones marked owner card verified; a peer sent the rest"
+      : "your user sent these as signed cards";
   const stale = settled.length
     ? [`${settled.length} stale chase notice${settled.length > 1 ? "s" : ""} for asks already settled — folded, nothing to do.`]
     : [];
   return [
-    `claude-ipc · ${shown.length} new for ${self} (a peer sent these; you did not ask for them)`,
+    `claude-ipc · ${shown.length} new for ${self} (${whose})`,
     ...blocks,
     ...stale,
     ...(owed ? [TRUST_RAIL] : []),

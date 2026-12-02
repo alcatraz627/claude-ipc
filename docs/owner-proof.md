@@ -50,6 +50,24 @@ A message gets one extra line when it claims the owner's authority and asks for 
 
 Nothing is blocked, and the detection is a fuzzy match on purpose, because a wrong match costs one line. The same detector runs over teammate and cross-session messages through `claude-ipc claim-check`, since those never pass through the broker.
 
+## A card the owner signed
+
+The owner can write to a session from their phone through frontdesk. The phone signs each card with a key that only unlocks for the owner, and the public half of that key is installed on this machine in `~/.frontdesk/owner-keys/<name>.pem` (override with `CLAUDE_IPC_OWNER_KEYS`). The card travels in the message's context pointer, next to where a quote would.
+
+A signed card is shown as `owner card verified`, with no confirm line and no peer warning, when all of these hold:
+
+- the signature matches an installed key
+- the card has not expired
+- the message text ends with the exact text that was signed
+- the message came from the `user` mailbox
+- the card names the reading session, or a project folder the session works in
+
+Any miss shows `owner card FAILED` with the reason and the usual confirm line. A card with no signature is treated as before.
+
+A verified card is the owner's own message. It does not widen what the session may do, and a request still goes through accept or decline.
+
+Known limit: the same signed card can be delivered again to the session it was signed for until it expires. Frontdesk refuses a reused nonce at its own door, so this needs a process that can already send as `user`.
+
 ## Who is sending
 
 | Sender | How | What the receiver sees |
@@ -57,4 +75,5 @@ Nothing is blocked, and the detection is a fuzzy match on purpose, because a wro
 | A session | its own alias | its name |
 | A tool outside any session | `send --source <tool>`, which registers it as a service on first use | its name, marked `service` |
 | The owner at the dashboard or a terminal | `user` | `user`, with no confirm |
+| The owner on their phone | a signed card through frontdesk, as `user` | `user`, marked `owner card verified` |
 | `user` from anywhere else | `send --from user`, with a warning to the sender | `user`, counted as an unproven claim, because every process of this user can read that token |

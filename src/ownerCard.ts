@@ -1,0 +1,83 @@
+/**
+ * Check a card the owner signed on their phone.
+ *
+ * A card is a short instruction the owner writes away from the terminal. The phone signs
+ * it with a key that only unlocks for the owner, and the public half is installed here.
+ * A card that verifies is the owner's own message. Details: docs/owner-proof.md.
+ */
+
+import { createHash, createPublicKey, createVerify } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { OwnerCard } from "./models.ts";
+
+const KEY_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The exact bytes the phone signed: one line of JSON, keys in this order, no spaces. */
+export function cardSignedBytes(c: OwnerCard): string {
+  return JSON.stringify({
+    v: 1,
+    id: c.id,
+    verb: c.verb,
+    project: c.project ?? null,
+    session: c.session ?? null,
+    text_sha256: createHash("sha256").update(c.text ?? "", "utf8").digest("hex"),
+    created: c.created,
+    expires: c.expires,
+    nonce: c.nonce,
+  });
+}
+
+export type CardCheck = { ok: true; keyId: string; scope: string } | { ok: false; code: string; detail: string };
+
+export interface CardContext {
+  /** The message body the card arrived in. */
+  body: string;
+  /** The session reading it: its name and the folder it works in. */
+  self: string;
+  cwd: string;
+  keysDir: string;
+  now: number;
+}
+
+const inside = (cwd: string, project: string): boolean => cwd === project || cwd.startsWith(project.endsWith("/") ? project : `${project}/`);
+
+/**
+ * Decide whether a card is the owner's and is meant for this session. Never throws.
+ *
+ * Four things must hold: the signature matches an installed owner key, the card has not
+ * expired, the message body ends with the signed text (so the words shown are the words
+ * signed), and the card names this session or a project folder this session works in
+ * (so a card lifted from one inbox cannot be replayed into another).
+ */
+export function verifyOwnerCard(card: OwnerCard, ctx: CardContext): CardCheck {
+  const sig = card.sig;
+  if (!sig || typeof sig.value !== "string") return { ok: false, code: "unsigned", detail: "the card carries no signature" };
+  if (sig.alg !== "ES256") return { ok: false, code: "bad_alg", detail: "only ES256 signatures are accepted" };
+  if (typeof sig.key_id !== "string" || !KEY_ID.test(sig.key_id)) return { ok: false, code: "bad_key_name", detail: "the key name is not valid" };
+  if (typeof card.text !== "string" || typeof card.created !== "number" || typeof card.expires !== "number" || typeof card.nonce !== "string") {
+    return { ok: false, code: "incomplete", detail: "the card is missing a signed field" };
+  }
+  const file = join(ctx.keysDir, `${sig.key_id}.pem`);
+  if (!existsSync(file)) return { ok: false, code: "unknown_key", detail: `no owner key called ${sig.key_id} is installed` };
+  try {
+    const key = createPublicKey(readFileSync(file));
+    if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") return { ok: false, code: "bad_key", detail: "the installed key is not a P-256 key" };
+    if (!createVerify("SHA256").update(cardSignedBytes(card), "utf8").verify(key, Buffer.from(sig.value, "base64"))) {
+      return { ok: false, code: "bad_signature", detail: "the signature does not match the card" };
+    }
+  } catch {
+    return { ok: false, code: "unreadable", detail: "the signature or the installed key could not be read" };
+  }
+  if (card.expires <= ctx.now) return { ok: false, code: "expired", detail: "the card has passed its expiry time" };
+  if (!ctx.body.endsWith(`\n\n${card.text}`) && ctx.body !== card.text) return { ok: false, code: "body_differs", detail: "the message text is not the text that was signed" };
+  if (card.session) {
+    if (card.session !== ctx.self) return { ok: false, code: "other_session", detail: `the card was signed for session ${card.session}` };
+    return { ok: true, keyId: sig.key_id, scope: `session ${card.session}` };
+  }
+  if (card.project) {
+    if (!inside(ctx.cwd, card.project)) return { ok: false, code: "other_project", detail: `the card was signed for ${card.project}` };
+    return { ok: true, keyId: sig.key_id, scope: `project ${card.project}` };
+  }
+  return { ok: false, code: "no_scope", detail: "the card names no session and no project" };
+}
