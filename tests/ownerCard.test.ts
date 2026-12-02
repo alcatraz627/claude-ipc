@@ -104,6 +104,15 @@ describe("what cannot earn the label", () => {
     expect(formatMessages([msg(c, { body: `Owner card c1 (task) for alpha\n\n${c.text}` })], "me", "/work/beta")).toContain("owner card FAILED");
     expect(formatMessages([msg(c, { body: `Owner card c1 (task) for alpha\n\n${c.text}` })], "me", "/work/alpha/api")).toContain("owner card verified");
   });
+  test("a card with attached files verifies only with the file line its own text gives", () => {
+    const sha = "ab".repeat(32);
+    const c = card({ text: `see ![shot](fd-file:${sha})` });
+    const line = `\n\nAttached files, by the name after fd-file: in the text above:\n${join(dir, "files", sha)}`;
+    expect(verdict(c, { body: bodyOf(c) + line })?.tag).toBe("owner card verified");
+    failed(verdict(c, { body: bodyOf(c) }), "body_differs");
+    failed(verdict(c, { body: `${bodyOf(c)}\n\nAttached files, by the name after fd-file: in the text above:\n/etc/passwd` }), "body_differs");
+    failed(verdict(card(), { body: bodyOf(card()) + line }), "body_differs");
+  });
   test("a real card resent by another agent", () => failed(verdict(card(), { from: "peer-7c" }), "wrong_sender"));
   test("a card signed for a different session", () => failed(verdict(card({ session: "someone-else" })), "other_session"));
   test("a card past its expiry", () => failed(verdict(card({ created: NOW - 7200, expires: NOW - 60 })), "expired"));

@@ -8,7 +8,7 @@
 
 import { createHash, createPublicKey, createVerify } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { OwnerCard } from "./models.ts";
 
 const KEY_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -81,7 +81,12 @@ export function verifyOwnerCard(card: OwnerCard, ctx: CardContext): CardCheck {
   // The whole message must be the signed text under the one heading frontdesk writes, built
   // here from signed fields. Matching only the ending would let unsigned words ride in front.
   const heading = `Owner card ${card.id} (${card.verb})${card.project ? ` for ${basename(card.project)}` : ""}`;
-  if (ctx.body !== `${heading}\n\n${card.text}` && ctx.body !== card.text) return { ok: false, code: "body_differs", detail: "the message text is not the text that was signed" };
+  // Frontdesk adds one more thing: where the files named in the signed text sit on disk. That
+  // line is rebuilt here from the signed text, so it cannot carry words the owner did not sign.
+  const shas = [...new Set([...card.text.matchAll(/fd-file:([0-9a-f]{64})/g)].map((m) => m[1] as string))];
+  const filesDir = join(dirname(ctx.keysDir), "files");
+  const trailer = shas.length ? `\n\nAttached files, by the name after fd-file: in the text above:\n${shas.map((s) => join(filesDir, s)).join("\n")}` : "";
+  if (ctx.body !== `${heading}\n\n${card.text}${trailer}` && ctx.body !== card.text) return { ok: false, code: "body_differs", detail: "the message text is not the text that was signed" };
   if (card.session) {
     if (card.session !== ctx.self) return { ok: false, code: "other_session", detail: `the card was signed for session ${card.session}` };
     return { ok: true, keyId: sig.key_id, scope: `session ${card.session}` };
