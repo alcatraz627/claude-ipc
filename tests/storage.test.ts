@@ -37,6 +37,15 @@ function backendSuite(name: string, make: () => StorageBackend): void {
       expect(db.pending("bob")[0]?.contextPtr?.ownerQuote).toEqual(ownerQuote);
     });
 
+    test("a relayed owner card survives the round trip", () => {
+      const card = { id: "c1", verb: "task", project: null, session: "bob", text: "merge it", created: 1, expires: 2, nonce: "n", sig: { key_id: "day", alg: "ES256", value: "AAAA" } };
+      const relayedCard = { card, via: "m0" };
+      db.append(m("r1", { contextPtr: { sessionId: "sid-1", transcriptPath: "", cwd: "/w", relayedCard } }));
+      db.enqueue("r1", "bob");
+      expect(db.get("r1")?.contextPtr?.relayedCard).toEqual(relayedCard);
+      expect(db.pending("bob")[0]?.contextPtr?.relayedCard).toEqual(relayedCard);
+    });
+
     test("delivery is per-recipient and independent (broadcast fan-out)", () => {
       db.append(m("b1", { ts: 1 }));
       db.enqueue("b1", "bob");

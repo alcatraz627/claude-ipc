@@ -105,7 +105,8 @@ interface InMsg {
 function frameMarks(m: InMsg, self: string, cwd?: string): { marks: string; detail: string | null; fromOwner: boolean } {
   const verdict = authorityVerdict({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self, cwd });
   const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
-  const marks = [...(isService ? ["service"] : []), ...(verdict ? [verdict.tag] : [])].map((w) => ` · ${w}`).join("");
+  // A relayed card's tag carries the name of the session or folder it was signed for, so it is neutralized like any other text in the frame.
+  const marks = [...(isService ? ["service"] : []), ...(verdict ? [neutralizeFrame(verdict.tag)] : [])].map((w) => ` · ${w}`).join("");
   return { marks, detail: verdict ? neutralizeFrame(verdict.detail) : null, fromOwner: verdict?.tag === OWNER_CARD_VERIFIED };
 }
 

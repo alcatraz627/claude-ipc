@@ -42,15 +42,11 @@ export interface CardContext {
 
 const inside = (cwd: string, project: string): boolean => cwd === project || cwd.startsWith(project.endsWith("/") ? project : `${project}/`);
 
-/**
- * Decide whether a card is the owner's and is meant for this session. Never throws.
- *
- * Four things must hold: the signature matches an installed owner key, the card has not
- * expired, the message body ends with the signed text (so the words shown are the words
- * signed), and the card names this session or a project folder this session works in
- * (so a card lifted from one inbox cannot be replayed into another).
- */
-export function verifyOwnerCard(card: OwnerCard, ctx: CardContext): CardCheck {
+type SignatureCheck = { ok: true; keyId: string } | { ok: false; code: string; detail: string };
+
+/** The checks every card faces, whoever delivered it: a well-formed card, an installed key, a matching signature, not expired. */
+function checkSignedCard(card: OwnerCard, keysDir: string, now: number): SignatureCheck {
+  if (!card || typeof card !== "object") return { ok: false, code: "incomplete", detail: "the card is missing" };
   const sig = card.sig;
   if (!sig || typeof sig.value !== "string") return { ok: false, code: "unsigned", detail: "the card carries no signature" };
   if (sig.alg !== "ES256") return { ok: false, code: "bad_alg", detail: "only ES256 signatures are accepted" };
@@ -66,7 +62,7 @@ export function verifyOwnerCard(card: OwnerCard, ctx: CardContext): CardCheck {
   if (![card.id, card.verb, card.text, card.nonce, card.project ?? "", card.session ?? ""].every((s) => s.isWellFormed())) {
     return { ok: false, code: "bad_text", detail: "a signed field holds broken Unicode" };
   }
-  const file = join(ctx.keysDir, `${sig.key_id}.pem`);
+  const file = join(keysDir, `${sig.key_id}.pem`);
   if (!existsSync(file)) return { ok: false, code: "unknown_key", detail: `no owner key called ${sig.key_id} is installed` };
   try {
     const key = createPublicKey(readFileSync(file));
@@ -77,23 +73,66 @@ export function verifyOwnerCard(card: OwnerCard, ctx: CardContext): CardCheck {
   } catch {
     return { ok: false, code: "unreadable", detail: "the signature or the installed key could not be read" };
   }
-  if (card.expires <= ctx.now) return { ok: false, code: "expired", detail: "the card has passed its expiry time" };
+  if (card.expires <= now) return { ok: false, code: "expired", detail: "the card has passed its expiry time" };
+  return { ok: true, keyId: sig.key_id };
+}
+
+/**
+ * Decide whether a card is the owner's and is meant for this session. Never throws.
+ *
+ * Four things must hold: the signature matches an installed owner key, the card has not
+ * expired, the message body ends with the signed text (so the words shown are the words
+ * signed), and the card names this session or a project folder this session works in
+ * (so a card lifted from one inbox cannot be replayed into another).
+ */
+export function verifyOwnerCard(card: OwnerCard, ctx: CardContext): CardCheck {
+  const signed = checkSignedCard(card, ctx.keysDir, ctx.now);
+  if (!signed.ok) return signed;
+  const keyId = signed.keyId;
+  const text = card.text as string; // checkSignedCard has proved it is a string
   // The whole message must be the signed text under the one heading frontdesk writes, built
   // here from signed fields. Matching only the ending would let unsigned words ride in front.
   const heading = `Owner card ${card.id} (${card.verb})${card.project ? ` for ${basename(card.project)}` : ""}`;
   // Frontdesk adds one more thing: where the files named in the signed text sit on disk. That
   // line is rebuilt here from the signed text, so it cannot carry words the owner did not sign.
-  const shas = [...new Set([...card.text.matchAll(/fd-file:([0-9a-f]{64})/g)].map((m) => m[1] as string))];
+  const shas = [...new Set([...text.matchAll(/fd-file:([0-9a-f]{64})/g)].map((m) => m[1] as string))];
   const filesDir = join(dirname(ctx.keysDir), "files");
   const trailer = shas.length ? `\n\nAttached files, by the name after fd-file: in the text above:\n${shas.map((s) => join(filesDir, s)).join("\n")}` : "";
-  if (ctx.body !== `${heading}\n\n${card.text}${trailer}` && ctx.body !== card.text) return { ok: false, code: "body_differs", detail: "the message text is not the text that was signed" };
+  if (ctx.body !== `${heading}\n\n${text}${trailer}` && ctx.body !== text) return { ok: false, code: "body_differs", detail: "the message text is not the text that was signed" };
   if (card.session) {
     if (card.session !== ctx.self) return { ok: false, code: "other_session", detail: `the card was signed for session ${card.session}` };
-    return { ok: true, keyId: sig.key_id, scope: `session ${card.session}` };
+    return { ok: true, keyId, scope: `session ${card.session}` };
   }
   if (card.project) {
     if (!inside(ctx.cwd, card.project)) return { ok: false, code: "other_project", detail: `the card was signed for ${card.project}` };
-    return { ok: true, keyId: sig.key_id, scope: `project ${card.project}` };
+    return { ok: true, keyId, scope: `project ${card.project}` };
   }
   return { ok: false, code: "no_scope", detail: "the card names no session and no project" };
+}
+
+export type RelayCheck =
+  | { ok: true; keyId: string; scope: string; forReader: boolean }
+  | { ok: false; code: string; detail: string };
+
+/**
+ * Decide whether a card a peer forwarded is the owner's, and whether it was signed for this reader. Never throws.
+ *
+ * The signature, key and expiry are checked exactly as for a card delivered by the owner. The
+ * message body and the sender are not part of it: the body is the relaying peer's own note, and
+ * the signed text is read from the card itself, whose hash the signature already covers. A card
+ * that names some other session or project still verifies as the owner's signature, but
+ * `forReader` is false, so the receiver keeps the confirm step.
+ */
+export function verifyRelayedCard(card: OwnerCard, ctx: Pick<CardContext, "self" | "cwd" | "keysDir" | "now">): RelayCheck {
+  const signed = checkSignedCard(card, ctx.keysDir, ctx.now);
+  if (!signed.ok) return signed;
+  if (card.session) return { ok: true, keyId: signed.keyId, scope: `session ${card.session}`, forReader: card.session === ctx.self };
+  if (card.project) return { ok: true, keyId: signed.keyId, scope: `project ${card.project}`, forReader: inside(ctx.cwd, card.project) };
+  return { ok: true, keyId: signed.keyId, scope: "no session and no project", forReader: false };
+}
+
+/** Are these two copies of one signed card? Compares every signed field and the signature, not the object's shape. */
+export function sameSignedCard(a: OwnerCard, b: OwnerCard): boolean {
+  if (!a?.sig || !b?.sig || a.text !== b.text) return false;
+  return cardSignedBytes(a) === cardSignedBytes(b) && a.sig.value === b.sig.value && a.sig.key_id === b.sig.key_id && a.sig.alg === b.sig.alg;
 }

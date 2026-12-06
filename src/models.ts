@@ -38,6 +38,15 @@ export interface ContextPtr {
   // A card the owner wrote away from the terminal, with its signature when it has one.
   // Rides here for the same reason the quote does: no schema change in any backend.
   card?: OwnerCard;
+  // A signed card an agent forwarded with its own note. The body is the agent's words; the
+  // owner's signed text lives only inside the card, so the two never mix.
+  relayedCard?: RelayedCard;
+}
+
+/** A signed owner card forwarded by a peer, plus the id of the message it was copied from. */
+export interface RelayedCard {
+  card: OwnerCard;
+  via: string;
 }
 
 /** A short instruction from the owner, sent through frontdesk. Signed fields are optional on an unsigned card. */

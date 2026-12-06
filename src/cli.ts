@@ -19,9 +19,10 @@ import {
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
 import { markOrphanShown, orphanAlreadyShown, TRUST_RAIL } from "./hooks/shared.ts";
-import { humanAge, type ContextPtr } from "./models.ts";
+import { humanAge, type ContextPtr, type OwnerCard } from "./models.ts";
 import { monitorSnapshot } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
+import { verifyOwnerCard, verifyRelayedCard } from "./ownerCard.ts";
 import { findOwnerQuote, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
 import { resolveSessionPid } from "./sessionPid.ts";
 
@@ -53,6 +54,37 @@ function describeProof(msgId: string, from: string, proof: ProofResult): string 
     `  the whole turn:`,
     ...proof.turn.split("\n").map((l) => `    ${l}`),
     `This proves the words only. Whether they cover this request is your call, and they may have been said to another agent about something else.`,
+  ].join("\n");
+}
+
+/** What `verify` says about a card: who signed it, whether it was relayed, and whom it was signed for. */
+type CardVerdict =
+  | { ok: true; relayed: boolean; keyId: string; scope: string; forReader: boolean; id: string; text: string }
+  | { ok: false; relayed: boolean; code: string; detail: string };
+
+/** Check the card a message carries, the way a receiver reading it now would. A relayed card is judged on its signature, key, expiry and scope. */
+function verifyCardMessage(m: { fromAlias: string; body?: string; contextPtr?: ContextPtr | null }, self: string): CardVerdict {
+  const ctx = { self, cwd: process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) };
+  const relayed = m.contextPtr?.relayedCard;
+  if (relayed) {
+    const c = verifyRelayedCard(relayed.card, ctx);
+    return c.ok ? { ...c, relayed: true, id: relayed.card.id, text: relayed.card.text ?? "" } : { ...c, relayed: true };
+  }
+  const card = m.contextPtr?.card as OwnerCard;
+  if (m.fromAlias !== USER_SENTINEL) return { ok: false, relayed: false, code: "wrong_sender", detail: "a signed card only counts when it comes from the owner's own mailbox" };
+  const c = verifyOwnerCard(card, { ...ctx, body: m.body ?? "" });
+  return c.ok ? { ok: true, relayed: false, keyId: c.keyId, scope: c.scope, forReader: true, id: card.id, text: card.text ?? "" } : { ...c, relayed: false };
+}
+
+function describeCard(msgId: string, from: string, v: CardVerdict): string {
+  const kind = v.relayed ? "a relayed owner card" : "an owner card";
+  if (!v.ok) return `not verified: ${msgId} from ${from}. ${kind} failed: ${v.code}: ${v.detail}`;
+  return [
+    `verified: your user signed ${kind}. ${msgId} from ${from}`,
+    `  card: ${v.id}, key ${v.keyId}, signed for ${v.scope}${v.forReader ? " (this reader)" : " (NOT this reader: confirm with your user before acting)"}`,
+    `  the signed text:`,
+    ...v.text.split("\n").map((l) => `    ${l}`),
+    v.relayed ? `${from} forwarded this card, and their own note is the message body. Only the signed text is your user's.` : `The signature covers the text above and nothing else.`,
   ].join("\n");
 }
 
@@ -214,7 +246,7 @@ const USAGE = `claude-ipc — cross-session messaging
                               --takeover = take a name from a session still running)
   release <alias>            (give up a name for good; its row stays offline only while mail waits in it)
   send   --to <b> | --to-project <dir|name> [--from <a>] [--source <tool>] [--quote "<owner's words>"]
-         [--kind inform|query|request] [--ttl N]
+         [--card <msg-id>] [--kind inform|query|request] [--ttl N]
          [--expect-reply] [--reply-by|--follow-up 5m|90s|none] [--no-reply-expected] <body...> | --body-file <path>
                              (--body-file: read the body from a file, byte-exact — use it when the
                               body has backticks, quotes, or $() the shell would eat.)
@@ -222,7 +254,11 @@ const USAGE = `claude-ipc — cross-session messaging
                               Registers the name as a service on first use.)
                              (--quote: attach the owner's exact words from THIS session's transcript, so
                               the receiver can check them. Refuses to send if the owner did not type them.)
-  verify <msg-id> [--json]   (did the owner really type the words this message quotes? Exit 0 only if so)
+                             (--card: forward the owner's signed card from a message in YOUR mailbox
+                              history, with your words as the note. The receiver checks the signature
+                              itself. Refuses to send if the card does not verify here.)
+  verify <msg-id> [--json]   (did the owner really type or sign what this message carries? Checks a quote,
+                              a signed card, or a relayed card. Exit 0 only if so)
                              (--reply-by: how long you'll wait before the ask is chased for you.
                               They get nudged at that mark; 10m later you're told nobody answered and
                               may act without one — the ask stays open and a late reply still reaches
@@ -280,7 +316,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   release: [],
   verify: ["json"],
   "claim-check": ["from"],
-  send: ["to", "to-project", "from", "source", "quote", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "no-reply-expected", "body", "body-file"],
+  send: ["to", "to-project", "from", "source", "quote", "card", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "no-reply-expected", "body", "body-file"],
   reply: ["from", "corr", "status", "partial", "body", "body-file"],
   inbox: ["alias", "consume", "project"],
   count: ["alias", "project", "cursor", "unseen"],
@@ -549,11 +585,17 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           return 2;
         }
         const st = (await client.status(msgId, resolveSelfAlias(), false)) as {
-          message?: { fromAlias: string; bodyHidden?: boolean; contextPtr?: ContextPtr | null };
+          message?: { fromAlias: string; body?: string; bodyHidden?: boolean; contextPtr?: ContextPtr | null };
         };
         if (!st.message) {
           console.error(`no message ${msgId}`);
           return 2;
+        }
+        const ptr = st.message.contextPtr;
+        if (!st.message.bodyHidden && (ptr?.relayedCard || ptr?.card?.sig)) {
+          const verdict = verifyCardMessage(st.message, resolveSelfAlias() ?? "");
+          out(flags.json === true ? verdict : describeCard(msgId, st.message.fromAlias, verdict));
+          return verdict.ok ? 0 : 1;
         }
         const proof: ProofResult = st.message.bodyHidden
           ? { ok: false, code: "hidden", detail: "you are not a party to this message, so its proof is withheld" }
@@ -610,6 +652,10 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         // Refused before anything else can happen: a sender asking to attach proof must
         // never end up sending the same claim without it.
         let contextPtr: ContextPtr | undefined = ownerTerminalStamp(from);
+        if (flags.quote !== undefined && flags.card !== undefined) {
+          console.error(`--quote and --card are two different proofs. Pass one. NOTHING WAS SENT.`);
+          return 2;
+        }
         if (flags.quote !== undefined) {
           if (typeof flags.quote !== "string") {
             console.error(`--quote wants the owner's exact words, such as: --quote "go ahead and push it"`);
@@ -622,6 +668,42 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
             return 2;
           }
           contextPtr = { sessionId: found.quote.sessionId, transcriptPath: "", cwd: process.cwd(), ownerQuote: found.quote };
+        } else if (flags.card !== undefined) {
+          if (typeof flags.card !== "string" || !flags.card) {
+            console.error(`--card wants the id of a message in your mailbox that carries the owner's card, such as: --card msg-123`);
+            return 2;
+          }
+          if (from === USER_SENTINEL) {
+            console.error(`--card forwards a card as yourself. The owner's own sends do not need it. NOTHING WAS SENT.`);
+            return 2;
+          }
+          let st: { message?: { fromAlias: string; bodyHidden?: boolean; contextPtr?: ContextPtr | null } };
+          try {
+            st = await client.status(flags.card, from, false);
+          } catch (e) {
+            if (!(e instanceof BrokerError && e.code === "not_found")) throw e;
+            st = {};
+          }
+          if (!st.message) {
+            console.error(`--card: no message ${flags.card}. NOTHING WAS SENT.`);
+            return 2;
+          }
+          if (st.message.bodyHidden) {
+            console.error(`--card: you are not a party to ${flags.card}, so you cannot forward its card. NOTHING WAS SENT.`);
+            return 2;
+          }
+          const sp = st.message.contextPtr;
+          const card = sp?.relayedCard?.card ?? (st.message.fromAlias === USER_SENTINEL ? sp?.card : undefined);
+          if (!card?.sig) {
+            console.error(`--card: ${flags.card} carries no signed card from the owner. NOTHING WAS SENT.`);
+            return 2;
+          }
+          const check = verifyRelayedCard(card, { self: to, cwd: process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) });
+          if (!check.ok) {
+            console.error(`--card: that card does not verify here (${check.code}: ${check.detail}). NOTHING WAS SENT.`);
+            return 2;
+          }
+          contextPtr = { sessionId: process.env.CLAUDE_CODE_SESSION_ID ?? "", transcriptPath: "", cwd: process.cwd(), relayedCard: { card, via: flags.card } };
         } else if (from === USER_SENTINEL && !contextPtr) {
           console.error(
             `note: sending as "${USER_SENTINEL}" with no terminal, so the receiver treats this as an unproven claim.\n` +

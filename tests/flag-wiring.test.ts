@@ -8,6 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createSign, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +18,8 @@ import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { Client } from "../src/client.ts";
 import { COMMAND_FLAGS, run } from "../src/cli.ts";
 import { config } from "../src/config.ts";
+import type { OwnerCard } from "../src/models.ts";
+import { cardSignedBytes } from "../src/ownerCard.ts";
 import type { Request } from "../src/protocol.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 
@@ -246,6 +249,36 @@ describe("flag wiring — every allowlisted flag observably does something", () 
       if (prev === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
       else process.env.CLAUDE_CODE_SESSION_ID = prev;
       rmSync(proj, { recursive: true, force: true });
+    }
+  });
+
+  test("send --card puts the forwarded card in the request, and refuses before the broker for a message with none", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ipc-fw-keys-"));
+    const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    writeFileSync(join(dir, "day.pem"), pair.publicKey.export({ type: "spki", format: "pem" }));
+    const writable = config as { ownerKeysDir: string };
+    const savedKeys = config.ownerKeysDir;
+    writable.ownerKeysDir = dir;
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned: OwnerCard = { id: "fw1", verb: "task", project: null, session: "peer", text: "do the thing", created: now, expires: now + 3600, nonce: "n", sig: null };
+    const card: OwnerCard = { ...unsigned, sig: { key_id: "day", alg: "ES256", value: createSign("SHA256").update(cardSignedBytes(unsigned), "utf8").sign(pair.privateKey).toString("base64") } };
+    const c = new Client(sock, undefined, join(scratch, "tokens"));
+    await c.register("user", { sessionId: "svc:user", cwd: "/", service: true });
+    const sent = (await c.send({ from: "user", to: "me", kind: "request", body: "Owner card fw1 (task)\n\ndo the thing", contextPtr: { sessionId: "svc:user", transcriptPath: "", cwd: "/", card } })) as { msgId: string };
+    seen = [];
+    // the CLI reads its own token store, so hand it the token this scratch client was given
+    mkdirSync(config.tokensDir, { recursive: true });
+    writeFileSync(join(config.tokensDir, "me"), readFileSync(join(scratch, "tokens", "me")), { mode: 0o600 });
+    try {
+      expect(await cli(["send", "--to", "peer", "--from", "me", "--card", sent.msgId, "C1"])).toBe(0);
+      expect(captured("send")[0]).toMatchObject({ from: "me", to: "peer", body: "C1", contextPtr: { relayedCard: { card, via: sent.msgId } } });
+      seen = [];
+      expect(await cli(["send", "--to", "peer", "--from", "me", "--card", "msg-1", "C2"])).toBe(2); // msg-1 holds no card
+      expect(captured("send").length).toBe(0);
+    } finally {
+      writable.ownerKeysDir = savedKeys;
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(join(config.tokensDir, "me"), { force: true });
     }
   });
 

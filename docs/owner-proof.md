@@ -68,6 +68,28 @@ A verified card is the owner's own message. It does not widen what the session m
 
 Known limit: the same signed card can be delivered again to the session it was signed for until it expires. Frontdesk refuses a reused nonce at its own door, so this needs a process that can already send as `user`.
 
+## Relaying a card
+
+A session that was sent a card can pass it on to another session without losing the proof. Retelling it in prose loses the card, so the receiver sees an unproven owner claim.
+
+```
+user -> desk       card c1, signed for gcc-work     (msg-12 in desk's mailbox)
+desk -> gcc-work   claude-ipc send --to gcc-work --card msg-12 "the owner asked for this"
+gcc-work sees      ⟨inform from desk · owner card verified · relayed · signed for you · msg-40⟩
+                   the note ("the owner asked for this"), then the card's signed text on its own lines
+```
+
+`--card <msg-id>` names a message you are a party to that carries a signed card, either one the owner sent you or one another session already relayed to you. The CLI copies that card into the new message and refuses, sending nothing, when the message has no card, the card does not verify here (expired, tampered, unknown key), or `--quote` is also given. The broker refuses a relay whose card is not a copy of the card on a message the sender's session was a party to, so a card cannot be conjured from mail the sender never saw.
+
+The receiver checks the signature, key and expiry exactly as for a card the owner sent. Two things differ:
+
+- The message body is the relaying peer's note. It is peer text: neutralized, and still run through the claim detector. The owner's words are the card's signed text, shown separately and verbatim under the note. The text is read from the card itself, and the signature covers its hash.
+- The frame says who the card was signed for. A card that names the reading session, or a project folder it works in, shows `signed for you` and drops the confirm. A card that names someone else is still the owner's real signature, but the frame says `signed for <that scope>` and the confirm stays, because the owner did not say it to this reader.
+
+A relayed card keeps the peer warning: the sender is still a peer, and only the signed text is the owner's. A failed card shows `owner card FAILED` with the reason, the card's text is not shown, and the usual confirm line follows.
+
+`claude-ipc verify <msg-id>` checks a relayed card, or a card sent directly, the way the receiver's frame does and prints the signed text. A forwarded card is a copy: until it expires, anyone who holds the message can send it again, as with any signed card.
+
 ## Who is sending
 
 | Sender | How | What the receiver sees |
@@ -76,4 +98,5 @@ Known limit: the same signed card can be delivered again to the session it was s
 | A tool outside any session | `send --source <tool>`, which registers it as a service on first use | its name, marked `service` |
 | The owner at the dashboard or a terminal | `user` | `user`, with no confirm |
 | The owner on their phone | a signed card through frontdesk, as `user` | `user`, marked `owner card verified` |
+| A session that was sent the owner's card | `send --card <msg-id>`, as itself | its name, marked `owner card verified · relayed`, with the card's scope |
 | `user` from anywhere else | `send --from user`, with a warning to the sender | `user`, counted as an unproven claim, because every process of this user can read that token |

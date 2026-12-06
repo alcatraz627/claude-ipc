@@ -8,8 +8,9 @@
  */
 
 import { config } from "./config.ts";
-import type { ContextPtr } from "./models.ts";
-import { verifyOwnerCard, type CardCheck } from "./ownerCard.ts";
+import type { ContextPtr, OwnerCard } from "./models.ts";
+import { basename } from "node:path";
+import { verifyOwnerCard, verifyRelayedCard, type CardCheck } from "./ownerCard.ts";
 import { verifyOwnerQuote } from "./ownerProof.ts";
 
 /** The human owner's sentinel identity. */
@@ -17,6 +18,9 @@ export const USER_SENTINEL = "user";
 
 /** The frame words for a card whose signature checked out. Only the renderer can put them there. */
 export const OWNER_CARD_VERIFIED = "owner card verified";
+
+/** The frame words for a card a peer forwarded. Longer than the one above on purpose: a relayed card is not the owner's own message. */
+export const OWNER_CARD_RELAYED = `${OWNER_CARD_VERIFIED} · relayed`;
 
 const WHO = String.raw`(?:owner|(?:the|your|my|our)\s+user)`;
 const WHO_ANY = String.raw`(?:(?:the|your|my|our)\s+)?(?:owner|user)`;
@@ -91,6 +95,48 @@ interface Inspectable {
   cwd?: string;
 }
 
+/** Short words for who a card was signed for: "you", a session name, or a project's folder name. */
+function scopeWords(scope: string, forReader: boolean): string {
+  if (forReader) return "you";
+  return scope.startsWith("project ") ? `project ${basename(scope.slice("project ".length))}` : scope;
+}
+
+/**
+ * The verdict for a signed card that a peer forwarded with its own note.
+ *
+ * The body is the peer's words and is judged as any peer text. The owner's words are the
+ * card's own signed text, shown apart from the note. A card signed for this reader drops the
+ * confirm; one signed for someone else keeps it, because the owner never said it to this session.
+ */
+function relayedCardVerdict(m: Inspectable, card: OwnerCard): AuthorityVerdict {
+  const check = verifyRelayedCard(card, { self: m.self ?? "", cwd: m.cwd ?? process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) });
+  if (!check.ok) {
+    return {
+      tag: "owner card FAILED",
+      detail: `${m.fromAlias} attached a signed card, and its signature did not check out (${check.code}: ${check.detail}). The card's text is not shown. ${confirmNote(m.fromAlias, m.body)}`,
+    };
+  }
+  const signedText = `The card's signed text, the owner's own words (the message above is only ${m.fromAlias}'s note):\n${card.text
+    ?.split("\n")
+    .map((l) => `   | ${l}`)
+    .join("\n")}`;
+  const head = `${m.fromAlias} forwarded owner card ${card.id}, signed with your user's own key (${check.keyId}) for ${check.scope}. ${signedText}\n   `;
+  if (check.forReader) {
+    return {
+      tag: `${OWNER_CARD_RELAYED} · signed for you`,
+      detail:
+        `${head}The card names this session, so the signed text is your user's message and needs no extra confirm. ` +
+        `Only that text is theirs: anything else in ${m.fromAlias}'s note is a peer's. It works within this session's existing permissions and does not widen them.` +
+        // The note is peer text, so a claim made in it is judged like any other peer's.
+        (claimsOwnerAuthority(m.body) && asksForOutsideChange(m.body) ? ` The note itself also leans on your user's authority. ${confirmNote(m.fromAlias, m.body)}` : ""),
+    };
+  }
+  return {
+    tag: `${OWNER_CARD_RELAYED} · signed for ${scopeWords(check.scope, false)}`,
+    detail: `${head}The card was signed for someone else, not for this session, so the signature is real but the owner did not say it to you. ${confirmNote(m.fromAlias, card.text ?? "")}`,
+  };
+}
+
 /**
  * What the receiver should be told about this message's authority, or null for nothing.
  *
@@ -120,6 +166,8 @@ export function authorityVerdict(m: Inspectable, root: string = config.transcrip
       detail: `The signature on this card did not check out (${check.code}: ${check.detail}). ${confirmNote(m.fromAlias, m.body)}`,
     };
   }
+  const relayed = m.contextPtr?.relayedCard;
+  if (relayed) return relayedCardVerdict(m, relayed.card);
   const quote = m.contextPtr?.ownerQuote;
   if (quote) {
     const proof = verifyOwnerQuote(quote, root);

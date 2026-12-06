@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { sanitizeAlias } from "../aliasStore.ts";
 import { ttyForPid } from "../badge.ts";
 import { config } from "../config.ts";
-import { makeMessage, type ContextPtr, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
+import { makeMessage, type ContextPtr, type OwnerCard, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
 import {
   isProjectAddress,
   normalizeProjectPath,
@@ -22,6 +22,7 @@ import {
 } from "../projectAddress.ts";
 import { HUB_CONTRACT_VERSION, PROTOCOL_VERSION, type Request, type Response } from "../protocol.ts";
 import { owesReply } from "../owed.ts";
+import { sameSignedCard } from "../ownerCard.ts";
 import type { StorageBackend } from "../storage/base.ts";
 import type { Registry } from "./registry.ts";
 
@@ -323,6 +324,11 @@ export class Router {
     if (a.to !== "*" && allowed && !allowed.includes(a.from)) {
       return fail("not_allowed", `${a.from} may not target ${a.to} — nothing was sent`);
     }
+
+    // A forwarded owner card must be a copy of one this sender's session was a party to,
+    // so a card cannot be conjured from a message the sender never had access to.
+    const badRelay = this.checkRelayedCard(a.from, a.contextPtr);
+    if (badRelay) return badRelay;
 
     // A service's own row is the source of its label, so a receiver can tell a tool from
     // a session without trusting anything the sender wrote about itself.
@@ -1291,6 +1297,32 @@ export class Router {
     const a = req.args as { offlineForS?: number };
     const window = a.offlineForS ?? 24 * 3600;
     return ok({ pruned: this.registry.pruneOffline(this.now() - window) });
+  }
+
+  /**
+   * Refuse a forwarded owner card the sender could not have got from the message it names.
+   *
+   * The receiver checks the signature itself; this closes the other gap, a peer attaching a
+   * genuine card it only found by reading mail it was never part of. Null means fine.
+   */
+  private checkRelayedCard(from: string, ptr: ContextPtr | undefined): Response | null {
+    if (!ptr || ptr.relayedCard === undefined) return null;
+    const rc = ptr.relayedCard as { card?: OwnerCard; via?: unknown } | null;
+    if (!rc || typeof rc !== "object" || typeof rc.via !== "string" || !rc.card || typeof rc.card !== "object") {
+      return fail("bad_args", "a relayed card needs the card and the id of the message it was copied from. Nothing was sent.");
+    }
+    const source = this.backend.get(rc.via);
+    if (!source) return fail("bad_args", `no message ${rc.via} to relay a card from. Nothing was sent.`);
+    const entry = this.registry.list().find((e) => e.alias === from);
+    const mine = new Set(entry?.sessionAliases ?? [from]);
+    if (!this.involves(source, mine, entry?.cwd)) {
+      return fail("bad_args", `you are not a party to ${rc.via}, so you cannot relay its card. Nothing was sent.`);
+    }
+    const original = source.contextPtr?.relayedCard?.card ?? (source.fromAlias === "user" ? source.contextPtr?.card : undefined);
+    if (!original || !sameSignedCard(original, rc.card)) {
+      return fail("bad_args", `${rc.via} carries no such owner card from the owner. Nothing was sent.`);
+    }
+    return null;
   }
 
   /** A message's full lifecycle: the message, its per-recipient deliveries, and any responses. */
