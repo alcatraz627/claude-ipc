@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
-import { sweepReplyDeadlines } from "../src/broker/sweeper.ts";
+import { closeStaleOptedOut, OPTED_OUT_KEEP_S, sweepReplyDeadlines } from "../src/broker/sweeper.ts";
 import { Client } from "../src/client.ts";
 import { makeMessage } from "../src/models.ts";
 import { projectAddress } from "../src/projectAddress.ts";
@@ -149,6 +149,19 @@ describe("reply deadlines chase the ask, not the peer", () => {
     seedAsk(backend, null); // --no-reply-expected
     expect(sweep(backend, SENT_AT + 100_000)).toBe(0);
     expect(backend.pending("bob").some((m) => (m.body ?? "").includes("NUDGE"))).toBe(false);
+  });
+
+  test("an opted-out ask closes quietly after a week, and not before", () => {
+    const backend = new MemoryBackend();
+    seedAsk(backend, null); // --no-reply-expected
+    expect(closeStaleOptedOut(backend, () => SENT_AT + OPTED_OUT_KEEP_S - 1)).toBe(0);
+    expect(backend.openAwaitings().length).toBe(1);
+    expect(closeStaleOptedOut(backend, () => SENT_AT + OPTED_OUT_KEEP_S)).toBe(1);
+    expect(backend.openAwaitings().length).toBe(0);
+    expect(backend.pending("alice").length).toBe(0); // no "parked" notice to a sender who opted out
+    // an ask someone is waiting on is never closed by this
+    seedAsk(backend, REPLY_BY);
+    expect(closeStaleOptedOut(backend, () => SENT_AT + 10 * OPTED_OUT_KEEP_S)).toBe(0);
   });
 
   test("an answered ask is not chased", () => {

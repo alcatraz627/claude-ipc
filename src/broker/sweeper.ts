@@ -104,7 +104,30 @@ export function tickSweeper(
     backend.append(resp);
     backend.enqueue(resp.id, origin.fromAlias);
   }
-  return expired.length;
+  return expired.length + closeStaleOptedOut(backend, now);
+}
+
+/** How long an ask whose sender said no reply is expected stays listed as open. */
+export const OPTED_OUT_KEEP_S = 7 * 24 * 3600;
+
+/**
+ * Close asks nobody is waiting on once they are a week old.
+ *
+ * A request sent with --no-reply-expected (pr-review sends hundreds) still opens an
+ * ask so the recipient can see it, but nothing ever closed it, so `asks --all`
+ * filled with months-old rows. Closing is silent: the sender opted out, so a
+ * "parked" notice would only be noise. A reply that arrives later still reaches them.
+ */
+export function closeStaleOptedOut(backend: StorageBackend, now: () => number): number {
+  let closed = 0;
+  for (const a of backend.openAwaitings()) {
+    if (a.replyByS !== null) continue;
+    const origin = backend.originOf(a.originId);
+    if (!origin || now() - origin.ts < OPTED_OUT_KEEP_S) continue;
+    backend.closeAwaiting(a.originId, "parked");
+    closed++;
+  }
+  return closed;
 }
 
 const preview = (body: string): string => (body.length > 120 ? `${body.slice(0, 120)}…` : body);
