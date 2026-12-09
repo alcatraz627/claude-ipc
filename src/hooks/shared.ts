@@ -102,12 +102,12 @@ interface InMsg {
  * These sit inside the ⟨…⟩ on purpose. A body is neutralized and cannot open a frame, so
  * a peer writing "owner quote verified" in its message cannot produce this.
  */
-function frameMarks(m: InMsg, self: string, cwd?: string): { marks: string; detail: string | null; fromOwner: boolean } {
+function frameMarks(m: InMsg, self: string, cwd?: string): { marks: string; detail: string | null; fromOwner: boolean; failed: boolean } {
   const verdict = authorityVerdict({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self, cwd });
   const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
   // A relayed card's tag carries the name of the session or folder it was signed for, so it is neutralized like any other text in the frame.
   const marks = [...(isService ? ["service"] : []), ...(verdict ? [neutralizeFrame(verdict.tag)] : [])].map((w) => ` · ${w}`).join("");
-  return { marks, detail: verdict ? neutralizeFrame(verdict.detail) : null, fromOwner: verdict?.tag === OWNER_CARD_VERIFIED };
+  return { marks, detail: verdict ? neutralizeFrame(verdict.detail) : null, fromOwner: verdict?.tag === OWNER_CARD_VERIFIED, failed: verdict?.failed === true };
 }
 
 /**
@@ -117,13 +117,16 @@ function frameMarks(m: InMsg, self: string, cwd?: string): { marks: string; deta
  * They live in the frame because a signed card's body must stay exactly what the phone
  * signed, so nothing can be added to it. The lane is unsigned metadata and is shown as such.
  */
-export function cardLines(m: { fromAlias: string; contextPtr?: ContextPtr | null; id: string }): string[] {
+export function cardLines(m: { fromAlias: string; contextPtr?: ContextPtr | null; id: string; kind?: string }, failed = false): string[] {
   const card = m.contextPtr?.card;
-  if (m.fromAlias !== USER_SENTINEL || !card) return [];
+  // A card whose signature failed gets no instructions: only its failed mark is shown.
+  if (m.fromAlias !== USER_SENTINEL || !card || failed) return [];
+  // The side-task line belongs to the card itself; a follow-up on it is a question, not a new task to hand off.
+  const original = m.kind === undefined || m.kind === "request";
   return [
-    ...(card.lane ? [`   lane: ${neutralizeFrame(card.lane)}`] : []),
+    ...(typeof card.lane === "string" && card.lane ? [`   lane: ${neutralizeFrame(card.lane)}`] : []),
     `   Send a receipt like 'on it' with claude-ipc reply ${m.id} --partial; send the result as the final reply.`,
-    ...(card.verb === "side" ? ["   Side task: hand it to a helper sub-agent and keep your own work going; the helper replies on this card."] : []),
+    ...(card.verb === "side" && original ? ["   Side task: hand it to a helper sub-agent and keep your own work going; the helper replies on this card."] : []),
   ];
 }
 
@@ -176,7 +179,7 @@ export function formatMessages(messages: InMsg[], self: string, cwd?: string): s
   const blocks = shown.map((m) => {
     const from = neutralizeFrame(m.fromAlias);
     const body = neutralizeFrame(m.body);
-    const { marks, detail, fromOwner } = frameMarks(m, self, cwd);
+    const { marks, detail, fromOwner, failed } = frameMarks(m, self, cwd);
     if (fromOwner) ownerIds.add(m.id);
     if (m.kind === "response") {
       const err = m.status === "error" ? `[${m.errorCode}] ` : "";
@@ -185,7 +188,7 @@ export function formatMessages(messages: InMsg[], self: string, cwd?: string): s
       return detail ? `${line}\n   ${detail}` : line;
     }
     const head = `⟨${m.kind} from ${from}${marks} · ${m.id}⟩`;
-    return [head, body, ...(detail ? [`   ${detail}`] : []), ...cardLines(m), ...actions(m, self)].join("\n");
+    return [head, body, ...(detail ? [`   ${detail}`] : []), ...cardLines(m, failed), ...actions(m, self)].join("\n");
   });
   const peers = shown.length - ownerIds.size;
   const whose = !ownerIds.size

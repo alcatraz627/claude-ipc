@@ -172,6 +172,14 @@ describe("what an owner card asks of the reply", () => {
     expect(cardLines({ id: "msg-1", fromAlias: "peer", contextPtr: ptr(card({ lane: "fable" })) })).toEqual([]);
     expect(cardLines({ id: "msg-1", fromAlias: "user", contextPtr: { sessionId: "svc:user", transcriptPath: "", cwd: "/" } })).toEqual([]);
   });
+  test("a failed card gets no lines, a follow-up on a side task is not told to hand off, and a lane that is not text is skipped", () => {
+    const side = card({ verb: "side" } as Partial<OwnerCard>);
+    expect(cardLines({ id: "msg-1", fromAlias: "user", contextPtr: ptr(side), kind: "request" }, true)).toEqual([]);
+    expect(cardLines({ id: "msg-1", fromAlias: "user", contextPtr: ptr(side), kind: "request" }).join("\n")).toContain("Side task:");
+    expect(cardLines({ id: "msg-2", fromAlias: "user", contextPtr: ptr(side), kind: "query" }).join("\n")).not.toContain("Side task:");
+    const odd = cardLines({ id: "msg-1", fromAlias: "user", contextPtr: ptr(card({ lane: 7 as unknown as string })), kind: "request" });
+    expect(odd.join("\n")).not.toContain("lane:");
+  });
 });
 
 test("mixed mail says which is which", () => {

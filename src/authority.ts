@@ -21,6 +21,8 @@ export const OWNER_CARD_RELAYED = `${OWNER_CARD_VERIFIED} · relayed`;
 
 export interface AuthorityVerdict {
   tag: string; // short words for inside the message frame, where a body cannot forge them
+  /** True when a signature or quote was attached and did not check out. */
+  failed?: boolean;
   detail: string;
 }
 
@@ -51,6 +53,7 @@ function relayedCardVerdict(m: Inspectable, card: OwnerCard): AuthorityVerdict {
   if (!check.ok) {
     return {
       tag: "owner card FAILED",
+      failed: true,
       detail: `${m.fromAlias} attached a signed card, and its signature did not check out (${check.code}: ${check.detail}). The card's text is not shown.`,
     };
   }
@@ -99,6 +102,7 @@ export function authorityVerdict(m: Inspectable, root: string = config.transcrip
     }
     return {
       tag: "owner card FAILED",
+      failed: true,
       detail: `The signature on this card did not check out (${check.code}: ${check.detail}).`,
     };
   }
@@ -117,6 +121,7 @@ export function authorityVerdict(m: Inspectable, root: string = config.transcrip
     }
     return {
       tag: "owner quote FAILED",
+      failed: true,
       detail: `The attached quote did not check out (${proof.code}: ${proof.detail}).`,
     };
   }

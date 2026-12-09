@@ -34,7 +34,7 @@ export function railIfPeerMail(box: unknown): void {
   for (const m of msgs) {
     const verdict = authorityVerdict({ fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
     if (verdict) console.error(`\n${m.id} from ${m.fromAlias}: ${verdict.tag}. ${verdict.detail}`);
-    const lines = cardLines({ id: m.id ?? "", fromAlias: m.fromAlias ?? "", contextPtr: m.contextPtr });
+    const lines = cardLines({ id: m.id ?? "", fromAlias: m.fromAlias ?? "", contextPtr: m.contextPtr, kind: m.kind }, verdict?.failed === true);
     if (lines.length) console.error(lines.map((l) => l.trim()).join("\n"));
   }
 }
