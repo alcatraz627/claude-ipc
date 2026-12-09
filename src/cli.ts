@@ -7,18 +7,13 @@
 import { readFileSync } from "node:fs";
 import { readAliasForSession, writeAliasForSession } from "./aliasStore.ts";
 import {
-  asksForOutsideChange,
   authorityVerdict,
-  claimsOwnerAuthority,
-  confirmNote,
-  OWNER_CARD_VERIFIED,
   ownerTerminalStamp,
-  peerWords,
   USER_SENTINEL,
 } from "./authority.ts";
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
-import { markOrphanShown, orphanAlreadyShown, TRUST_RAIL } from "./hooks/shared.ts";
+import { cardLines, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
 import { humanAge, type ContextPtr, type OwnerCard } from "./models.ts";
 import { monitorSnapshot } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
@@ -27,21 +22,21 @@ import { findOwnerQuote, verifyOwnerQuote, type ProofResult } from "./ownerProof
 import { resolveSessionPid } from "./sessionPid.ts";
 
 /**
- * State the trust boundary when an agent reads its mail from the shell.
+ * Show an agent that reads its mail from the shell the same marks the hooks show:
+ * whether a signed card or quote checked out, and what an owner card asks of the reply.
  *
- * An agent woken by the monitor lands HERE, not on the hooks' rendered block, so this is
- * the only place the boundary can hold for it. Written to stderr on purpose: stdout is a
- * JSON contract the watcher itself parses, and prose there would break the wake loop.
+ * An agent woken by the monitor lands HERE, not on the hooks' rendered block. Written to
+ * stderr on purpose: stdout is a JSON contract the watcher itself parses, and prose there
+ * would break the wake loop.
  */
 export function railIfPeerMail(box: unknown): void {
   const msgs = (box as { messages?: { id?: string; kind?: string; fromAlias?: string; toAlias?: string; body?: string; contextPtr?: ContextPtr | null }[] })?.messages ?? [];
-  const verdicts = msgs.map((m) => authorityVerdict({ fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias }));
-  // A card the owner signed is not peer mail, so it does not bring the peer warning with it.
-  if (msgs.some((m, i) => (m.kind === "query" || m.kind === "request") && verdicts[i]?.tag !== OWNER_CARD_VERIFIED)) console.error(`\n${TRUST_RAIL}`);
-  msgs.forEach((m, i) => {
-    const verdict = verdicts[i];
+  for (const m of msgs) {
+    const verdict = authorityVerdict({ fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
     if (verdict) console.error(`\n${m.id} from ${m.fromAlias}: ${verdict.tag}. ${verdict.detail}`);
-  });
+    const lines = cardLines({ id: m.id ?? "", fromAlias: m.fromAlias ?? "", contextPtr: m.contextPtr });
+    if (lines.length) console.error(lines.map((l) => l.trim()).join("\n"));
+  }
 }
 
 /** A proof verdict in words for `verify`: the claim, where it was typed, and what it does not settle. */
@@ -315,7 +310,6 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   register: ["as", "tty", "service", "takeover"],
   release: [],
   verify: ["json"],
-  "claim-check": ["from"],
   send: ["to", "to-project", "from", "source", "quote", "card", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "no-reply-expected", "body", "body-file"],
   reply: ["from", "corr", "status", "partial", "body", "body-file"],
   inbox: ["alias", "consume", "project"],
@@ -603,13 +597,6 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         out(flags.json === true ? proof : describeProof(msgId, st.message.fromAlias, proof));
         return proof.ok ? 0 : 1;
       }
-      case "claim-check": {
-        // For hooks reading text that never passes through the broker: a teammate's or
-        // another session's message. Prints the confirm line, or nothing.
-        const text = peerWords(await Bun.stdin.text());
-        if (claimsOwnerAuthority(text) && asksForOutsideChange(text)) out(confirmNote(String(flags.from ?? "A peer"), text));
-        return 0;
-      }
       case "send": {
         let to = String(flags.to ?? "");
         if (flags["to-project"]) {
@@ -706,7 +693,7 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           contextPtr = { sessionId: process.env.CLAUDE_CODE_SESSION_ID ?? "", transcriptPath: "", cwd: process.cwd(), relayedCard: { card, via: flags.card } };
         } else if (from === USER_SENTINEL && !contextPtr) {
           console.error(
-            `note: sending as "${USER_SENTINEL}" with no terminal, so the receiver treats this as an unproven claim.\n` +
+            `note: sending as "${USER_SENTINEL}" with no terminal, so the receiver sees no proof it came from the owner.\n` +
               `  A tool: --source <tool-name>. An agent relaying the owner: send as yourself with --quote "<their words>".`,
           );
         }

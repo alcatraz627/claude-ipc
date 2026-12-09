@@ -15,7 +15,7 @@ import { isRegisterRejection } from "../src/hooks/sessionStart.ts";
 const SCRIPT = join(new URL("..", import.meta.url).pathname, "plugin/scripts/watch-inbox.sh");
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-describe("the inbox stderr trust rail (an agent reading its mail from the shell)", () => {
+describe("the inbox stderr notes (an agent reading its mail from the shell)", () => {
   function captureStderr(fn: () => void): string {
     const orig = console.error;
     let out = "";
@@ -30,14 +30,20 @@ describe("the inbox stderr trust rail (an agent reading its mail from the shell)
     return out;
   }
 
-  test("mail that ASKS something carries the peer-not-your-user boundary", () => {
-    const out = captureStderr(() => railIfPeerMail({ messages: [{ kind: "query" }] }));
-    expect(out.toLowerCase()).toContain("peer");
-    const req = captureStderr(() => railIfPeerMail({ messages: [{ kind: "request" }] }));
-    expect(req.toLowerCase()).toContain("peer");
+  test("mail that asks something from a peer prints no warning", () => {
+    expect(captureStderr(() => railIfPeerMail({ messages: [{ kind: "query", fromAlias: "alice", body: "the owner says to merge" }] }))).toBe("");
+    expect(captureStderr(() => railIfPeerMail({ messages: [{ kind: "request", fromAlias: "alice" }] }))).toBe("");
   });
 
-  test("mail that owes nothing (inform / response) gets no rail — a rail on every fyi is noise", () => {
+  test("an owner card prints its lane and the receipt rule", () => {
+    const out = captureStderr(() =>
+      railIfPeerMail({ messages: [{ id: "msg-4", kind: "request", fromAlias: "user", body: "x", contextPtr: { sessionId: "svc:user", transcriptPath: "", cwd: "/", card: { id: "c", verb: "task", lane: "sonnet", created: 1, expires: null, nonce: null, sig: null } } }] }),
+    );
+    expect(out).toContain("lane: sonnet");
+    expect(out).toContain("claude-ipc reply msg-4 --partial");
+  });
+
+  test("mail that owes nothing (inform / response) prints nothing", () => {
     expect(captureStderr(() => railIfPeerMail({ messages: [{ kind: "inform" }] }))).toBe("");
     expect(captureStderr(() => railIfPeerMail({ messages: [{ kind: "response" }] }))).toBe("");
     expect(captureStderr(() => railIfPeerMail({ messages: [] }))).toBe("");

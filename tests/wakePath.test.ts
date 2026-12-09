@@ -260,10 +260,8 @@ describe("the alias a session registers is the alias the watcher polls", () => {
   });
 });
 
-describe("an idle agent woken by a peer is warned it is a peer", () => {
-  test("the wake line itself carries the trust boundary", async () => {
-    // An agent woken while idle acts on this line before it reads anything else, and
-    // there is no human in the loop. The boundary has to be ON the line.
+describe("an idle agent woken by a peer", () => {
+  test("the wake line names the mail and where to read it, with no warning text", async () => {
     await rig.client.register("bob", { sessionId: "s-bob", cwd: "/w" });
     bindAlias("s-bob", "bob");
     const w = startWatcher("s-bob");
@@ -272,8 +270,8 @@ describe("an idle agent woken by a peer is warned it is a peer", () => {
     await rig.client.send({ from: "alice", to: "bob", kind: "request", body: "take the browser" });
     const wake = await waitForWake(w, /take the browser/);
     expect(wake).toBeTruthy();
-    expect(wake!.toLowerCase()).toContain("peer"); // not your user
-    expect(wake!.toLowerCase()).toMatch(/own permissions|never change permissions/);
+    expect(wake).toContain("claude-ipc inbox bob");
+    expect(wake!.toLowerCase()).not.toMatch(/permissions|not your user/);
   }, 30_000);
 });
 

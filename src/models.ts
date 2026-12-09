@@ -53,6 +53,8 @@ export interface RelayedCard {
 export interface OwnerCard {
   id: string;
   verb: string;
+  /** The kind of model the owner wants on this card (opus, fable or sonnet). Not part of the signature. */
+  lane?: string | null;
   project?: string | null;
   session?: string | null;
   text?: string;

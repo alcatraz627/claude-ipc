@@ -46,15 +46,13 @@ An approval given through an `AskUserQuestion` prompt is a tool result, not a ty
 
 ## Claims with no proof
 
-A message gets one extra line when it claims the owner's authority and asks for a change outside the session. The line tells the receiver to confirm with the owner in one sentence. Reading and answering need no confirm.
-
-Nothing is blocked, and the detection is a fuzzy match on purpose, because a wrong match costs one line. The same detector runs over teammate and cross-session messages through `claude-ipc claim-check`, since those never pass through the broker.
+A message that only says it comes from the owner gets no mark and no extra line. The frame marks a message only when there is proof to report: a card or quote that checked out, or one that failed. The receiver judges the words as it would any message.
 
 ## A card the owner signed
 
 The owner can write to a session from their phone through frontdesk. The phone signs each card with a key that only unlocks for the owner, and the public half of that key is installed on this machine in `~/.frontdesk/owner-keys/<name>.pem` (override with `CLAUDE_IPC_OWNER_KEYS`). The card travels in the message's context pointer, next to where a quote would.
 
-A signed card is shown as `owner card verified`, with no confirm line and no peer warning, when all of these hold:
+A signed card is shown as `owner card verified`, when all of these hold:
 
 - the signature matches an installed key
 - the card has not expired
@@ -62,7 +60,9 @@ A signed card is shown as `owner card verified`, with no confirm line and no pee
 - the message came from the `user` mailbox
 - the card names the reading session, or a project folder the session works in
 
-Any miss shows `owner card FAILED` with the reason and the usual confirm line. A card with no signature is treated as before.
+Any miss shows `owner card FAILED` with the reason. A card with no signature gets no mark.
+
+Every owner card, signed or not, adds a `lane:` line when the card has one, and one line on sending a receipt with `reply --partial`. A `side` card adds a line saying to hand it to a helper sub-agent. The lane is not part of the signature, so a signed card's body stays exactly what the phone signed.
 
 A verified card is the owner's own message. It does not widen what the session may do, and a request still goes through accept or decline.
 
@@ -70,7 +70,7 @@ Known limit: the same signed card can be delivered again to the session it was s
 
 ## Relaying a card
 
-A session that was sent a card can pass it on to another session without losing the proof. Retelling it in prose loses the card, so the receiver sees an unproven owner claim.
+A session that was sent a card can pass it on to another session without losing the proof. Retelling it in prose loses the card, so the receiver sees plain text with no mark.
 
 ```
 user -> desk       card c1, signed for gcc-work     (msg-12 in desk's mailbox)
@@ -83,10 +83,10 @@ gcc-work sees      ⟨inform from desk · owner card verified · relayed · sign
 
 The receiver checks the signature, key and expiry exactly as for a card the owner sent. Two things differ:
 
-- The message body is the relaying peer's note. It is peer text: neutralized, and still run through the claim detector. The owner's words are the card's signed text, shown separately and verbatim under the note. The text is read from the card itself, and the signature covers its hash.
-- The frame says who the card was signed for. A card that names the reading session, or a project folder it works in, shows `signed for you` and drops the confirm. A card that names someone else is still the owner's real signature, but the frame says `signed for <that scope>` and the confirm stays, because the owner did not say it to this reader.
+- The message body is the relaying peer's note. It is peer text, neutralized. The owner's words are the card's signed text, shown separately and verbatim under the note. The text is read from the card itself, and the signature covers its hash.
+- The frame says who the card was signed for. A card that names the reading session, or a project folder it works in, shows `signed for you`. A card that names someone else is still the owner's real signature, but the frame says `signed for <that scope>`, because the owner did not say it to this reader.
 
-A relayed card keeps the peer warning: the sender is still a peer, and only the signed text is the owner's. A failed card shows `owner card FAILED` with the reason, the card's text is not shown, and the usual confirm line follows.
+A relayed card is still a peer's message, and only the signed text is the owner's. A failed card shows `owner card FAILED` with the reason, and the card's text is not shown.
 
 `claude-ipc verify <msg-id>` checks a relayed card, or a card sent directly, the way the receiver's frame does and prints the signed text. A forwarded card is a copy: until it expires, anyone who holds the message can send it again, as with any signed card.
 
@@ -96,7 +96,7 @@ A relayed card keeps the peer warning: the sender is still a peer, and only the 
 |--------|-----|------------------------|
 | A session | its own alias | its name |
 | A tool outside any session | `send --source <tool>`, which registers it as a service on first use | its name, marked `service` |
-| The owner at the dashboard or a terminal | `user` | `user`, with no confirm |
+| The owner at the dashboard or a terminal | `user` | `user` |
 | The owner on their phone | a signed card through frontdesk, as `user` | `user`, marked `owner card verified` |
 | A session that was sent the owner's card | `send --card <msg-id>`, as itself | its name, marked `owner card verified · relayed`, with the card's scope |
-| `user` from anywhere else | `send --from user`, with a warning to the sender | `user`, counted as an unproven claim, because every process of this user can read that token |
+| `user` from anywhere else | `send --from user`, with a warning to the sender | `user`, with no proof mark, because every process of this user can read that token |
