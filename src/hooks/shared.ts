@@ -125,7 +125,8 @@ export function cardLines(m: { fromAlias: string; contextPtr?: ContextPtr | null
   const original = m.kind === undefined || m.kind === "request";
   return [
     ...(typeof card.lane === "string" && card.lane ? [`   lane: ${neutralizeFrame(card.lane)}`] : []),
-    `   Send a receipt like 'on it' with claude-ipc reply ${m.id} --partial; send the result as the final reply.`,
+    // A note asks for nothing back, so it gets no receipt line.
+    ...(m.kind === "inform" ? [] : [`   Send a receipt like 'on it' with claude-ipc reply ${m.id} --partial; send the result as the final reply.`]),
     ...(card.verb === "side" && original ? ["   Side task: hand it to a helper sub-agent and keep your own work going; the helper replies on this card."] : []),
   ];
 }

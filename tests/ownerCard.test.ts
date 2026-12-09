@@ -178,7 +178,7 @@ describe("what an owner card asks of the reply", () => {
     expect(cardLines({ id: "msg-1", fromAlias: "user", contextPtr: ptr(side), kind: "request" }).join("\n")).toContain("Side task:");
     expect(cardLines({ id: "msg-2", fromAlias: "user", contextPtr: ptr(side), kind: "query" }).join("\n")).not.toContain("Side task:");
     const odd = cardLines({ id: "msg-1", fromAlias: "user", contextPtr: ptr(card({ lane: 7 as unknown as string })), kind: "request" });
-    expect(odd.join("\n")).not.toContain("lane:");
+    expect(odd.join("\n")).not.toContain("lane:");    expect(cardLines({ id: "msg-3", fromAlias: "user", contextPtr: ptr(card({ verb: "note" } as Partial<OwnerCard>)), kind: "inform" }).join("\n")).not.toContain("receipt");
   });
 });
 
