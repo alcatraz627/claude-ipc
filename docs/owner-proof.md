@@ -137,6 +137,30 @@ Only the signed text is the owner's; the note is a colleague's. A failed card sh
 
 `claude-ipc verify <msg-id>` checks a relayed card, or a card sent directly, the way the receiver's frame does and prints the signed text. A forwarded card is a copy: until it expires, anyone who holds the message can send it again, as with any signed card.
 
+## Relaying the owner's words
+
+A session that was sent a verified quote can pass the owner's words on, hop by hop, without losing the proof. Retelling them in prose loses it.
+
+```
+owner types in A
+A -> B   claude-ipc send --to b --for-owner "<the ask>"            msg-1, hop 1
+B -> C   claude-ipc send --to c --relay msg-1 "<B's own note>"     msg-2, hop 2
+C -> D   claude-ipc send --to d --relay msg-2 "<C's own note>"     msg-3, hop 3
+D sees   ⟨inform from c · owner, verified · owner's words, relayed by c from b from a · msg-3⟩
+```
+
+`--relay <msg-id>` names a message you were sent that carries a quote. The broker checks that you were its recipient, copies the quote from the stored message, and writes the relay chain itself. The CLI also checks the quote against the transcript before sending. It refuses, and sends nothing, when:
+
+- you were not the recipient of that message (its author cannot relay its own send, and neither can a stranger)
+- the message carries no owner quote
+- the quote no longer verifies here
+- the words have already gone four hops, so the fifth is refused
+- `--quote`, `--card` or `--for-owner` is also given
+
+The quote still points at the session the owner typed in, so the receiver re-reads that transcript, not the relayer's. Only the quoted words are the owner's. The relayer's note is a colleague's and is shown apart from them. Anything a sender writes in `relayChain` or `relayOf` is replaced by what the broker finds in its own store. `verify <msg-id>` prints the chain beside the check. The MCP `ipc_send` tool takes the same thing as `relay`.
+
+A relay shares the limits of a quote: it proves the words were typed, not that they cover what is now asked, and an excerpt of a longer turn still carries the colleague label.
+
 ## Who is sending
 
 | Sender | How | What the receiver sees |
@@ -147,4 +171,5 @@ Only the signed text is the owner's; the note is a colleague's. A failed card sh
 | The owner on their phone | a signed card through frontdesk, as `user` | `user`, marked `owner, verified · signed card` |
 | A session that was sent the owner's card | `send --card <msg-id>`, as itself | its name, marked `owner, verified · relayed card`, or `colleague · card signed for <scope>` |
 | A session passing on what the owner just typed | `send --for-owner`, as itself | its name, marked `owner, verified · quote` |
+| A session passing on a quote it was sent | `send --relay <msg-id>`, as itself | its name, marked `owner, verified · owner's words, relayed by <it> from <origin>` |
 | An agent's shell asking to be `user` | refused by the CLI; the broker refuses `user` without the owner token | nothing is sent |

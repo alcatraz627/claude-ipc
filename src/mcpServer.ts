@@ -52,6 +52,7 @@ export function buildMcpServer(tools: IpcTools): McpServer {
       body: z.string(),
       conversationId: z.string().optional(),
       ttlS: z.number().optional(),
+      relay: z.string().optional().describe("id of a message you received that carried the owner's verified words; passes those words on with the chain they travelled"),
     },
     async (a) => asText(await tools.ipc_send(a)),
   );
