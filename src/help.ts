@@ -472,12 +472,26 @@ export function mainHelp(color: boolean): string {
     for (const [names, desc] of g.rows) lines.push(`  ${p("command", pad(names, nameW))}${p("note", desc)}`);
   }
   lines.push("");
-  lines.push(`${p("note", "Per command:")} ${p("command", "claude-ipc help <command>")}  ${p("note", "exit 0 ok · 1 failed · 2 usage · 4 not registered")}`);
+  lines.push(`${p("command", "claude-ipc help <command>")}   ${p("note", "exit: 0 ok · 1 fail · 2 usage · 4 no alias")}`);
   return lines.join("\n");
 }
 
-/** One command's page: usage, flags, examples, then the longer notes. */
-export function verbPage(v: VerbHelp, color: boolean): string {
+/** Break `text` into lines of at most `width` cells, on spaces; a word longer than a line stays whole. */
+export function wrapWords(text: string, width: number): string[] {
+  const out: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    if (line && line.length + 1 + word.length > width) {
+      out.push(line);
+      line = word;
+    } else line = line ? `${line} ${word}` : word;
+  }
+  if (line) out.push(line);
+  return out;
+}
+
+/** One command's page: usage, flags, examples, then the longer notes. Long lines wrap to `width`. */
+export function verbPage(v: VerbHelp, color: boolean, width = 100): string {
   const p = painter(color);
   const lines: string[] = [];
   lines.push(`${p("title", `claude-ipc ${v.name}`)}: ${v.summary}`);
@@ -488,7 +502,12 @@ export function verbPage(v: VerbHelp, color: boolean): string {
     lines.push("");
     lines.push(p("title", "OPTIONS"));
     const w = Math.max(...v.flags.map(([f]) => f.length)) + 3;
-    for (const [f, d] of v.flags) lines.push(`  ${p("flag", pad(f, w))}${p("note", d)}`);
+    const room = Math.max(24, width - 2 - w);
+    for (const [f, d] of v.flags) {
+      const [first = "", ...rest] = wrapWords(d, room);
+      lines.push(`  ${p("flag", pad(f, w))}${p("note", first)}`);
+      for (const more of rest) lines.push(`  ${" ".repeat(w)}${p("note", more)}`);
+    }
   }
   lines.push("");
   lines.push(p("title", "EXAMPLES"));
@@ -496,7 +515,11 @@ export function verbPage(v: VerbHelp, color: boolean): string {
   if (v.notes?.length) {
     lines.push("");
     lines.push(p("title", "NOTES"));
-    for (const n of v.notes) lines.push(`  ${p("note", n)}`);
+    for (const n of v.notes) {
+      const [first = "", ...rest] = wrapWords(n, Math.max(24, width - 2));
+      lines.push(`  ${p("note", first)}`);
+      for (const more of rest) lines.push(`    ${p("note", more)}`);
+    }
   }
   return lines.join("\n");
 }

@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { COMMAND_FLAGS, run } from "../src/cli.ts";
-import { mainHelp, VERBS, VERSION } from "../src/help.ts";
+import { mainHelp, VERBS, verbPage, VERSION, wrapWords } from "../src/help.ts";
 import pkg from "../package.json" with { type: "json" };
 
 describe("help pages", () => {
@@ -75,6 +75,17 @@ describe("help pages", () => {
       for (const flag of flags.filter((f) => f !== "body")) expect(text).toContain(`--${flag}`);
     }
     for (const name of ["serve", "daemon"]) expect(pages.has(name)).toBe(true);
+  });
+
+  test("option and note lines wrap to the terminal width, whole words only", () => {
+    expect(wrapWords("one two three four", 9)).toEqual(["one two", "three", "four"]);
+    for (const v of VERBS) {
+      let section = "";
+      for (const line of verbPage(v, false, 70).split("\n")) {
+        if (/^[A-Z]+$/.test(line)) section = line;
+        if (section === "OPTIONS" || section === "NOTES") expect(line.length).toBeLessThanOrEqual(70);
+      }
+    }
   });
 
   test("<command> -h prints that command's page and does not run it", async () => {

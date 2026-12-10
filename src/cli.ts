@@ -448,7 +448,7 @@ export async function run(
       console.error(`unknown command: ${topic}  try: claude-ipc help`);
       return 2;
     }
-    out(verbPage(verb, colorEnabled()));
+    out(verbPage(verb, colorEnabled(), Math.min(100, Math.max(60, process.stdout.columns || 100))));
     return 0;
   }
   if (!verbHelp(cmd)) {
