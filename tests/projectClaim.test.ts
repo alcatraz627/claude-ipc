@@ -166,6 +166,35 @@ describe("declining project mail means 'not me', never 'nobody'", () => {
     } finally { reopened.close(); }
   });
 
+  test("a legacy pass under a name that changed hands survives only with proof the new holder made it", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "legacy-handover-")), "ipc.sqlite");
+    const legacy = new Database(file);
+    legacy.exec(`
+      CREATE TABLE messages (id TEXT PRIMARY KEY, kind TEXT, from_alias TEXT, to_alias TEXT, body TEXT,
+        conversation_id TEXT, corr_id TEXT, status TEXT, error_code TEXT, terminal INTEGER, op TEXT,
+        context_ptr TEXT, ttl_s INTEGER, ts REAL, sender_authenticated INTEGER);
+      CREATE TABLE project_passes (msg_id TEXT, alias TEXT, PRIMARY KEY (msg_id, alias));
+      CREATE TABLE registry_snapshot (alias TEXT PRIMARY KEY, session_id TEXT, cwd TEXT, caps TEXT,
+        pid INTEGER, tty TEXT, last_seen REAL, status TEXT, token TEXT, succeeded_sid TEXT, service INTEGER);
+      INSERT INTO registry_snapshot (alias, session_id, last_seen, status, succeeded_sid) VALUES
+        ('lane', 'successor', 300, 'live', 'predecessor'),
+        ('pred-other', 'predecessor', 100, 'live', NULL);
+      INSERT INTO messages (id, kind, from_alias, to_alias, body, corr_id, ts) VALUES
+        ('old', 'request', 'asker', 'proj:/proj', 'old ask', NULL, 50),
+        ('new', 'request', 'asker', 'proj:/proj', 'new ask', NULL, 200),
+        ('noted', 'request', 'asker', 'proj:/proj', 'noted ask', NULL, 50),
+        ('note', 'inform', 'ipc', 'asker', '[claude-ipc] PASSED — "lane" stepped back from noted.', 'noted', 150);
+      INSERT INTO project_passes VALUES ('old', 'lane'), ('new', 'lane'), ('noted', 'lane');
+    `);
+    legacy.close();
+    const upgraded = new SqliteBackend(file);
+    try {
+      expect(upgraded.hasPassedProject("new", "successor")).toBe(true); // the ask arrived after the predecessor was last seen
+      expect(upgraded.hasPassedProject("noted", "successor")).toBe(true); // the pass itself came after that
+      expect(upgraded.hasPassedProject("old", "successor")).toBe(false); // either session could have made it
+    } finally { upgraded.close(); }
+  });
+
   test("the sender is told someone PASSED, not that they were refused", () => {
     const { backend, call, reg, sendProject } = harness();
     reg("asker");

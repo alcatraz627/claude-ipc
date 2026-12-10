@@ -215,13 +215,28 @@ export class SqliteBackend implements StorageBackend {
         // column already present on an existing DB — fine
       }
     }
+    // A legacy pass is keyed by name. Each one moves to the session that holds the name now,
+    // unless the name changed hands: then it moves only when the stored mail proves the
+    // current holder made it, because the project message or the broker's PASSED note for it
+    // is newer than the previous session's last sign of life. Without that proof the pass is
+    // dropped, so the worst case is an ask shown again, never one hidden from its new owner.
     this.db.transaction(() => {
       if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_session_passes'").get()) return;
+      const registryColumns = new Set((this.db.query("PRAGMA table_info(registry_snapshot)").all() as { name: string }[]).map((c) => c.name));
+      // A store too old to record last sign of life has no proof to offer.
+      const madeByHolder = registryColumns.has("last_seen") && registryColumns.has("status")
+        ? `EXISTS (
+              SELECT 1 FROM messages m
+              WHERE (m.id = p.msg_id OR (m.corr_id = p.msg_id AND m.from_alias = 'ipc'
+                     AND substr(m.body, 1, length('[claude-ipc] PASSED — "' || p.alias || '" ')) = '[claude-ipc] PASSED — "' || p.alias || '" '))
+                AND m.ts > (SELECT MAX(o.last_seen) FROM registry_snapshot o
+                            WHERE o.session_id = r.succeeded_sid AND o.status IS NOT 'offline'))`
+        : "0";
       this.db.exec(`
         CREATE TABLE project_session_passes (msg_id TEXT, session_id TEXT, PRIMARY KEY (msg_id, session_id));
         INSERT OR IGNORE INTO project_session_passes
           SELECT p.msg_id, r.session_id FROM project_passes p JOIN registry_snapshot r ON r.alias=p.alias
-          WHERE r.succeeded_sid IS NULL AND r.session_id IS NOT NULL;
+          WHERE r.session_id IS NOT NULL AND (r.succeeded_sid IS NULL OR ${madeByHolder});
       `);
     }).immediate();
     // Cursor never rewinds: resume from the persisted counter, floored to the
