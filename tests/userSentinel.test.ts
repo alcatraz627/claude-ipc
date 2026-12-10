@@ -53,8 +53,13 @@ describe("the user sentinel — broker guard", () => {
   });
 
   test("the owner claims it as a service; it is then token-guarded and prune-exempt", () => {
-    const r = okOf(call("register", { alias: "user", sessionId: "svc:user", service: true }));
-    tokens.set("user", r.token as string);
+    const args = { alias: "user", sessionId: "svc:user", service: true };
+    expect(call("register", args)).toMatchObject({ ok: false, error: { code: "unauthorized" } });
+    expect(registry.get("user")).toBeNull();
+    tokens.set("user", registry.openOwnerSession("desk", true, 0));
+    const r = okOf(call("register", args, "user"));
+    expect(r.token === undefined).toBe(true);
+    expect(registry.tokenOf("user") === null).toBe(true);
     const row = registry.get("user")!;
     expect(row.service).toBe(true);
     // spoof-guard: a re-claim without the token bounces, even while "offline"
@@ -67,8 +72,8 @@ describe("the user sentinel — broker guard", () => {
   });
 
   test("the sentinel can speak: a send from user delivers like any peer's", () => {
-    const u = okOf(call("register", { alias: "user", sessionId: "svc:user", service: true }));
-    tokens.set("user", u.token as string);
+    tokens.set("user", registry.openOwnerSession("desk", true, 0));
+    okOf(call("register", { alias: "user", sessionId: "svc:user", service: true }, "user"));
     const p = okOf(call("register", { alias: "agent-a", sessionId: "sid-a", cwd: "/w" }));
     tokens.set("agent-a", p.token as string);
     okOf(call("send", { from: "user", to: "agent-a", kind: "inform", body: "the human speaks" }, "user"));
