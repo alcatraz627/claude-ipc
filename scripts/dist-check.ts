@@ -5,8 +5,9 @@
  * was stale. Usage: bun scripts/dist-check.ts [dist-dir]; exit 0 when every binary has every marker.
  */
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { TIER_WORD } from "../src/authority.ts";
 
 /** The binaries that show mail to an agent: the CLI (inbox, show) and the two hooks that inject it. */
@@ -36,6 +37,35 @@ export function distMissing(dir: string, files = FRAME_BINARIES, markers = FRAME
   return out;
 }
 
+function checkDeployment(): number {
+  const settings = JSON.parse(readFileSync(join(homedir(), ".claude", "settings.json"), "utf8"));
+  const targets = [realpathSync(join(homedir(), ".local/bin/claude-ipc"))];
+  for (const [event, wrapper, binary] of [
+    ["UserPromptSubmit", "ups.sh", "ipc-ups"], ["SessionStart", "session-start.sh", "ipc-session-start"],
+  ] as const) {
+    const commands: string[] = (settings.hooks?.[event] ?? []).flatMap((group: { hooks?: { command?: string }[] }) =>
+      (group.hooks ?? []).map((hook) => hook.command).filter(Boolean));
+    const paths = commands.filter(isAbsolute).filter((p) => basename(p) === binary || p.endsWith(`/hooks/${wrapper}`));
+    // Only the IPC wrappers dispatch these binaries. Other packages also install session-start.sh.
+    const installed = paths.filter((p) => basename(p) === binary || readFileSync(p, "utf8").includes(`/dist/${binary}`));
+    if (!installed.length) throw Error(`Cannot resolve the installed ${event} IPC hook`);
+    for (const p of installed) targets.push(basename(p) === binary ? p : join(dirname(p), "../dist", binary));
+  }
+  let stale = false;
+  for (const target of targets) {
+    const failure = distMissing(dirname(target), [basename(target)])[0];
+    if (failure) {
+      console.error(`${target}: missing ${failure.missing.join(", ")}`);
+      stale = true;
+    } else console.log(`${target}: frame markers present`);
+  }
+  return stale ? 1 : 0;
+}
+
+if (import.meta.main && process.argv[2] === "--deploy") {
+  try { process.exit(checkDeployment()); }
+  catch (err) { console.error(String(err)); process.exit(1); }
+}
 if (import.meta.main) {
   const dir = process.argv[2] ?? join(import.meta.dir, "..", "dist");
   const bad = distMissing(dir);
