@@ -84,7 +84,7 @@ function suite(name: string, make: () => StorageBackend): void {
         const args = destination === "me" ? { alias: "me" } : { project: "/w" };
         const consume = () => call("check", { ...args, consume: true }, "me");
         const ids = [MAX_FRAME_BYTES, MAX_FRAME_BYTES / 2, MAX_FRAME_BYTES / 2].map(length =>
-          okOf(call("send", { from: "sender", to: destination, kind: "inform", body: "x".repeat(length) }, "sender")).msgId,
+          okOf(call("send", { from: "sender", to: destination, kind: "inform", body: "x".repeat(length) }, "sender")).msgId as string,
         );
         for (const id of ids.slice(1)) {
           const page = consume();
@@ -92,7 +92,7 @@ function suite(name: string, make: () => StorageBackend): void {
           expect((okOf(page).messages as Row[]).map(row => row.id)).toEqual([id]);
         }
         expect(consume()).toMatchObject({ ok: false, error: { code: "oversize", data: { id: ids[0] } } });
-        expect(backend.pending(destination).map(row => row.id)).toEqual([ids[0]]);
+        expect(backend.pending(destination).map(row => row.id)).toEqual([ids[0]!]);
       }
     });
 
