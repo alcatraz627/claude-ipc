@@ -1015,6 +1015,7 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
           // Dedupe by id: a broadcast lands in EVERY sibling box, and double-counting
           // it was a live incident class (wake counted one message twice, 2026-07-15).
           const merged = new Map<string, { id: string; kind: string; replyWith?: string }>();
+          const oversize = new Map<string, unknown>();
           for (const a of mine) {
             try {
               const box = (await client.check(a, consume)) as { messages?: { id: string; kind: string; replyWith?: string }[] };
@@ -1023,10 +1024,11 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
               }
             } catch (e) {
               if (e instanceof OwnerPromptError) throw e;
+              if (e instanceof BrokerError && e.code === "oversize") oversize.set(e.message, e.data);
               // an unreadable sibling box is skipped, not fatal — `owed` names it
             }
           }
-          const all = { messages: [...merged.values()] };
+          const all = { messages: [...merged.values()], ...(oversize.size ? { oversize: [...oversize.values()] } : {}) };
           out(all);
           railIfPeerMail(all);
           return 0;

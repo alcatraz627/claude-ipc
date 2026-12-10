@@ -594,28 +594,23 @@ export class Router {
         const denied = this.requireProjectMember(req, a.project);
         if (denied) return denied;
       }
-      const consuming = a.consume ?? false;
-      const projBoxes = this.projectMailboxes(a.project, !consuming);
-      const states = this.stateMap(projBoxes); // read before a consume flips them
-      const messages = projBoxes.flatMap((addr) => this.backend.pending(addr, { consume: consuming }));
-      return ok({
-        messages: this.tagStates(this.annotateChases(this.stillOwedBy(messages, this.aliasOfToken(req))), states),
-      });
+      const boxes = this.projectMailboxes(a.project, !a.consume);
+      const member = this.aliasOfToken(req);
+      if (a.consume) return this.mailPage(boxes, "consume", member);
+      const messages = boxes.flatMap(addr => this.backend.pending(addr));
+      return ok({ messages: this.tagStates(this.annotateChases(this.stillOwedBy(messages, member)), this.stateMap(boxes)) });
     }
     if (!a.alias) return fail("bad_args", "check needs alias");
-    const consume = a.consume ?? false;
-    // Only the mailbox's holder reads it, and the human owner may look into any of them: a
-    // peek with the owner token, which never consumes, so nobody's mail is taken from them.
     const denied = this.requireOwner(req, a.alias);
-    if (denied && (consume || !this.isOwnerToken(req))) return denied;
+    if (denied && (a.consume || !this.isOwnerToken(req))) return denied;
     const boxes = this.sessionBoxes(a.alias);
-    const states = this.stateMap(boxes); // read before a consume flips them
-    const messages = this.dedupeById(boxes.flatMap((addr) => this.backend.pending(addr, { consume })));
-    // Only a read that CHANGED the mailbox is worth announcing. The inbox watcher peeks
-    // every 10 seconds; notifying on a peek meant the broker repainted the session's tab
-    // badge forever, fighting whatever the user had put there.
-    if (consume) for (const addr of boxes) this.notify(addr);
-    return ok({ messages: this.tagStates(this.annotateChases(messages, a.alias), states) });
+    if (a.consume) {
+      const response = this.mailPage(boxes, "consume", null, a.alias);
+      if (response.ok) for (const box of boxes) this.notify(box);
+      return response;
+    }
+    const messages = this.dedupeById(boxes.flatMap(addr => this.backend.pending(addr)));
+    return ok({ messages: this.tagStates(this.annotateChases(messages, a.alias), this.stateMap(boxes)) });
   }
 
   /** Delivery state per pending message id across boxes. A broadcast sits in several
@@ -707,34 +702,49 @@ export class Router {
     if (denied) return denied;
     const boxes = a.project ? this.projectMailboxes(a.project) : this.sessionBoxes(a.alias!);
     const member = a.project ? this.aliasOfToken(req) : null;
-    const response = this.backend.withDeliveryTransaction(() => {
+    const response = this.mailPage(boxes, "deliver", member, a.project ? undefined : a.alias, a.via ?? "hook");
+    if (!a.project && response.ok) for (const box of boxes) this.notify(box);
+    return response;
+  }
+
+  private mailPage(boxes: string[], mode: "consume" | "deliver", member: string | null, recipient?: string, via: DeliveredVia = null): Response {
+    return this.backend.withDeliveryTransaction(() => {
       const page: Message[] = [];
       const selected = new Set<string>();
-      let bytes = Buffer.byteLength(JSON.stringify(ok({ messages: [] })));
-      let oversized = false;
+      const states = mode === "consume" ? this.stateMap(boxes) : null;
+      const envelope = Buffer.byteLength(JSON.stringify(ok({ messages: [] })));
+      let bytes = envelope;
+      let oversized: string | undefined;
       scan: for (const box of boxes) {
-        for (const message of this.backend.queued(box)) {
+        const rows = mode === "consume" ? this.backend.pending(box) : this.backend.queued(box);
+        for (const message of rows) {
           if (selected.has(message.id) || (member && !this.stillOwedBy([message], member).length)) continue;
-          const row = this.annotateChases([message], a.project ? undefined : a.alias)[0]!;
-          const size = Buffer.byteLength(JSON.stringify(row)) + (page.length ? 1 : 0);
-          if (bytes + size > MAX_FRAME_BYTES) {
-            if (page.length) break scan;
-            oversized = true;
-            continue; // A single unframeable message must not strand smaller mail behind it.
+          const decorated = this.annotateChases([message], recipient);
+          const row = (states ? this.tagStates(decorated, states) : decorated)[0]!;
+          const size = Buffer.byteLength(JSON.stringify(row));
+          if (envelope + size > MAX_FRAME_BYTES) {
+            oversized ??= row.id;
+            continue;
           }
-          bytes += size;
+          const added = size + (page.length ? 1 : 0);
+          if (bytes + added > MAX_FRAME_BYTES) break scan;
+          bytes += added;
           page.push(row);
           selected.add(row.id);
         }
       }
-      if (!page.length && oversized) return fail("bad_frame", "a queued message cannot fit in a protocol frame");
+      if (!page.length && oversized) {
+        return fail("oversize", `Message ${oversized} exceeds the frame limit and remains queued.`, { id: oversized });
+      }
       for (const box of boxes) {
-        for (const id of selected) this.backend.markDelivered(id, box, a.via ?? "hook");
+        const pending = mode === "consume" ? this.backend.deliveryStates(box) : null;
+        for (const id of selected) {
+          if (mode !== "consume") this.backend.markDelivered(id, box, via);
+          else if (pending!.has(id)) this.backend.markConsumed(id, box);
+        }
       }
       return ok({ messages: page });
     });
-    if (!a.project && response.ok) for (const box of boxes) this.notify(box);
-    return response;
   }
 
   /**
