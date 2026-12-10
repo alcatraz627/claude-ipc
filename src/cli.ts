@@ -91,6 +91,11 @@ function resolveSelfAlias(): string | undefined {
   return process.env.CLAUDE_IPC_ALIAS || readAliasForSession(process.env.CLAUDE_CODE_SESSION_ID);
 }
 
+/** Is this process running in an agent's shell? Claude Code sets one of these in every shell it starts. */
+export function inAgentShell(): boolean {
+  return Boolean(process.env.CLAUDE_CODE_SESSION_ID || process.env.CLAUDECODE);
+}
+
 type FlagValue = string | boolean;
 
 /** One mailbox row as the `owed` verb reads it. */
@@ -236,8 +241,9 @@ const USAGE = `claude-ipc — cross-session messaging
 
   register <alias> [--service]  (claim a mailbox; --service = a non-session identity —
                               a server/cron/bot that never heartbeats and is never auto-pruned.
-                              "user" is the human owner's sentinel: sessions can't wear it;
-                              the owner claims it once with: register user --service.
+                              "user" is the human owner's sentinel: sessions can't wear it,
+                              and no agent's shell can send as it; it needs the owner token,
+                              claimed once from the owner's own shell: register user --service.
                               --takeover = take a name from a session still running)
   release <alias>            (give up a name for good; its row stays offline only while mail waits in it)
   send   --to <b> | --to-project <dir|name> [--from <a>] [--source <tool>] [--quote "<owner's words>"]
@@ -440,6 +446,18 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
       );
       return 2;
     }
+  }
+
+  // The owner's `user` name is for the owner and for the services that relay for them, never
+  // for an agent. Claude Code exports these variables to every shell it runs, so an agent
+  // asking to act as `user` is turned away here, before anything reaches the broker.
+  const actingAs = cmd === "register" ? (positional[0] ?? flags.as) : (flags.from ?? flags.as);
+  if (actingAs === USER_SENTINEL && inAgentShell()) {
+    console.error(
+      `"${USER_SENTINEL}" is the owner, and this shell belongs to an agent. ${cmd === "send" ? "NOTHING WAS SENT" : "Nothing was done"}. ` +
+        `Act as yourself; to carry the owner's words, send with --quote "<their words>".`,
+    );
+    return 2;
   }
 
   try {

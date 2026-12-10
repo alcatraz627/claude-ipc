@@ -288,10 +288,13 @@ describe("over a real socket", () => {
   const realErr = console.error;
   let logs: string[] = [];
   let errs: string[] = [];
-  const envBefore = { sid: process.env.CLAUDE_CODE_SESSION_ID, alias: process.env.CLAUDE_IPC_ALIAS };
+  const envBefore = { sid: process.env.CLAUDE_CODE_SESSION_ID, alias: process.env.CLAUDE_IPC_ALIAS, cc: process.env.CLAUDECODE };
+  // No session id models the owner's own shell, which carries no Claude Code marker at all.
   const setSession = (sid: string | undefined, alias?: string) => {
-    if (sid === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
-    else process.env.CLAUDE_CODE_SESSION_ID = sid;
+    if (sid === undefined) {
+      delete process.env.CLAUDE_CODE_SESSION_ID;
+      delete process.env.CLAUDECODE;
+    } else process.env.CLAUDE_CODE_SESSION_ID = sid;
     if (alias === undefined) delete process.env.CLAUDE_IPC_ALIAS;
     else process.env.CLAUDE_IPC_ALIAS = alias;
   };
@@ -317,6 +320,7 @@ describe("over a real socket", () => {
     console.log = realLog;
     console.error = realErr;
     setSession(envBefore.sid, envBefore.alias);
+    if (envBefore.cc !== undefined) process.env.CLAUDECODE = envBefore.cc;
     broker.stop();
     rmSync(scratch, { recursive: true, force: true });
     rmSync(config.tokensDir, { recursive: true, force: true });

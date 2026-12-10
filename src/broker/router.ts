@@ -229,11 +229,15 @@ export class Router {
    * Gate an act that puts words in front of someone under `alias`: send, reply, decline, cancel.
    *
    * With tokens required, an alias with no token on record is refused, except inside the
-   * grace window, where the act goes through marked unverified.
+   * grace window, where the act goes through marked unverified. The owner's `user` name
+   * is refused without its token whatever the settings: nobody speaks as the owner by default.
    */
   private checkActor(req: Request, alias: string, verb: string): ActorCheck {
     const tok = this.registry.tokenOf(alias);
     if (tok) return req.token === tok ? { unverified: false } : { denied: fail("unauthorized", `not authorized to act as ${alias}`) };
+    if (alias === "user") {
+      return { denied: fail("unauthorized", `"user" is the owner's identity and needs the owner token, so nothing was ${verb}.`) };
+    }
     if (!this.trust.tokensRequired) return { unverified: false };
     const grace = this.trust.tokenGraceUntil;
     if (grace != null && this.now() < grace) return { unverified: true };

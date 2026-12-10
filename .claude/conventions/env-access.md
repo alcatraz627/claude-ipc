@@ -40,6 +40,8 @@ the entry points, not in `config.ts`:
   transcript the owner's words are looked up in.
 - `src/authority.ts` `ownerTerminalStamp()` reads `CLAUDE_CODE_SESSION_ID`, because
   a set value means an agent's shell and not the owner at a terminal.
+- `src/cli.ts` `inAgentShell()` reads `CLAUDE_CODE_SESSION_ID` and `CLAUDECODE`, so
+  an agent's shell cannot act as the owner's `user` name.
 - `src/tui/identity.ts` `sessionIdentity()` — the dashboard's entry-point copy
   of the `resolveSelfAlias()` read (importing it from `cli.ts` would cycle:
   cli → tui app → identity).

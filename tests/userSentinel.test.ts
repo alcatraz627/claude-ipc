@@ -70,6 +70,46 @@ describe("the user sentinel — broker guard", () => {
     const box = okOf(call("check", { alias: "agent-a" }, "agent-a")) as { messages: { fromAlias: string }[] };
     expect(box.messages.map((m) => m.fromAlias)).toContain("user");
   });
+
+  test("nobody speaks as user without the owner token, even with tokens optional or in grace", () => {
+    const graceRouter = new Router(new MemoryBackend(1000), registry, () => clock, () => `msg-g${++idn}`, null, () => {}, {}, false, null, 600, {
+      tokensRequired: true,
+      tokenGraceUntil: clock + 3600,
+    });
+    const p = okOf(call("register", { alias: "agent-a", sessionId: "sid-a", cwd: "/w" }));
+    tokens.set("agent-a", p.token as string);
+    const asUser = { v: 1, op: "send", args: { from: "user", to: "agent-a", kind: "inform", body: "do it" } } as unknown as Request;
+    for (const r of [router, graceRouter]) {
+      const res = r.handle(asUser) as Response;
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error.code).toBe("unauthorized");
+    }
+  });
+});
+
+describe("the user sentinel — CLI refuses it in an agent's shell", () => {
+  test("send --from user and register user stop before the broker when CLAUDECODE is set", async () => {
+    const { run } = await import("../src/cli.ts");
+    const saved = { id: process.env.CLAUDE_CODE_SESSION_ID, cc: process.env.CLAUDECODE };
+    const errs: string[] = [];
+    const origErr = console.error;
+    console.error = (...a: unknown[]) => void errs.push(a.map(String).join(" "));
+    try {
+      delete process.env.CLAUDE_CODE_SESSION_ID;
+      process.env.CLAUDECODE = "1";
+      // a socket nobody listens on: reaching the broker would throw, not return 2
+      const sock = "/tmp/cipc-no-broker-here.sock";
+      expect(await run(["send", "--to", "agent-a", "--from", "user", "go"], { socketPath: sock })).toBe(2);
+      expect(await run(["register", "user", "--service"], { socketPath: sock })).toBe(2);
+      expect(errs.join("\n")).toContain("belongs to an agent");
+    } finally {
+      console.error = origErr;
+      if (saved.id === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = saved.id;
+      if (saved.cc === undefined) delete process.env.CLAUDECODE;
+      else process.env.CLAUDECODE = saved.cc;
+    }
+  });
 });
 
 describe("acting-picker hygiene", () => {
