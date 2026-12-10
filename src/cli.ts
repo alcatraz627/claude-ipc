@@ -245,7 +245,7 @@ function parseDuration(s: string): number | null {
 
 // Presence-only flags: never consume the following token as a value, so they can
 // sit anywhere on the line (e.g. `reply <id> --from x --partial <body...>`).
-const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply", "for-owner", "dry-run"]);
+const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply", "wake", "for-owner", "dry-run"]);
 
 function parse(argv: string[]): { cmd: string; positional: string[]; flags: Record<string, FlagValue> } {
   const cmd = argv[0] ?? "help";
@@ -278,7 +278,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   register: ["as", "tty", "service", "takeover"],
   release: [],
   verify: ["json"],
-  send: ["to", "to-project", "from", "source", "quote", "card", "for-owner", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "no-reply-expected", "body", "body-file"],
+  send: ["to", "to-project", "from", "source", "quote", "card", "for-owner", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "wake", "no-reply-expected", "body", "body-file"],
   reply: ["from", "corr", "status", "partial", "body", "body-file"],
   inbox: ["alias", "consume", "project"],
   count: ["alias", "project", "cursor", "unseen"],
@@ -297,6 +297,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   accept: ["as"],
   decline: ["as", "reason"],
   snooze: ["as"],
+  done: ["as"],
   cancel: ["corr"],
   grant: ["project"],
   revoke: ["project"],
@@ -807,6 +808,15 @@ export async function run(
           console.error(`--expect-reply and --no-reply-expected say opposite things. Pass one. NOTHING WAS SENT.`);
           return 2;
         }
+        const wake = flags.wake === true;
+        if (wake && kind !== "inform") {
+          console.error(`--wake is for informs; a ${kind} already wakes an idle session. NOTHING WAS SENT.`);
+          return 2;
+        }
+        if (wake && expectReply) {
+          console.error(`--wake and --expect-reply do different jobs: an owed inform already holds the turn open. Pass one. NOTHING WAS SENT.`);
+          return 2;
+        }
         const replyByFlag = flags["reply-by"] ?? flags["follow-up"];
         const replyBy = parseReplyBy(replyByFlag, flags["no-reply-expected"] === true);
         if (replyBy === "bad") {
@@ -844,6 +854,7 @@ export async function run(
             replyByS: replyBy,
             contextPtr,
             ...(expectReply ? { expectReply: true } : {}),
+            ...(wake ? { wake: true } : {}),
           });
         } catch (e) {
           // The broker accepts a send to any known alias (even offline — the mail
@@ -901,8 +912,12 @@ export async function run(
           replyByS?: number | null;
           releaseAfterS?: number | null;
           owed?: boolean;
+          wake?: boolean;
           recipient?: { status: string; lastSeen: number };
         };
+        if (wake && sent.msgId && sent.wake !== true) {
+          console.error(`WARNING: --wake was NOT recorded, so ${to} will not be woken by ${sent.msgId}. A broker that predates --wake needs a restart.`);
+        }
         if (sent.msgId && (kind === "query" || kind === "request" || (kind === "inform" && sent.owed === true))) {
           console.error(replyByContract(sent.msgId, to, sent.replyByS ?? null, sent.releaseAfterS ?? null));
         }
@@ -1494,6 +1509,19 @@ export async function run(
         }
         out(await client.snooze(as, msgId));
         return 0;
+      }
+      case "done": {
+        // Mark mail handled: it leaves the inbox and stops counting as unread. The consume
+        // path, one message at a time, so nothing else in the box is touched.
+        const as = flags.as ? String(flags.as) : resolveSelfAlias();
+        if (!positional.length || !as) {
+          console.error(positional.length ? "couldn't tell who you are. Pass --as <alias>." : "done <msg-id>... [--as <alias>]");
+          return 2;
+        }
+        const res = await client.done(as, positional);
+        out(res);
+        for (const k of res.kept) console.error(`kept ${k.id}: ${k.why}`);
+        return res.ended.length ? 0 : 1;
       }
       case "grant":
       case "revoke": {

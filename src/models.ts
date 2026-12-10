@@ -35,6 +35,9 @@ export interface ContextPtr {
   // Set by the broker when the sender sent an inform with --expect-reply: the sender
   // wants an answer, so the recipient owes one like for a query.
   expectReply?: boolean;
+  // Set by the broker when the sender sent an inform with --wake: nothing is owed, but the
+  // watcher and the turn-end hook treat it as worth waking an idle session for.
+  wake?: boolean;
   // A card the owner wrote away from the terminal, with its signature when it has one.
   // Rides here for the same reason the quote does: no schema change in any backend.
   card?: OwnerCard;

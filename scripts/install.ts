@@ -16,6 +16,7 @@ export function ipcHookCommands(repoDir: string): Record<string, string> {
   return {
     UserPromptSubmit: `${repoDir}/hooks/ups.sh`,
     SessionStart: `${repoDir}/hooks/session-start.sh`,
+    PostToolUse: `${repoDir}/hooks/post-tool.sh`,
     Stop: `${repoDir}/hooks/stop.sh`,
   };
 }

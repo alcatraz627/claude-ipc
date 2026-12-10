@@ -34,6 +34,7 @@ export const VERBS: VerbHelp[] = [
       ["--from <alias>", "sender; default is this session's alias"],
       ["--kind inform|query|request", "inform by default; query and request are owed"],
       ["--expect-reply", "make an inform owed, so the recipient's turn-end hook keeps it in view"],
+      ["--wake", "an inform that wakes an idle recipient; nothing is owed and nothing is chased"],
       ["--reply-by 5m|90s|none", "wait before the ask is chased for you (default 5m)"],
       ["--follow-up 5m|90s|none", "same setting as --reply-by, named for informs"],
       ["--no-reply-expected", "last message in a chain; no chase"],
@@ -131,6 +132,18 @@ export const VERBS: VerbHelp[] = [
     usage: [`claude-ipc snooze <msg-id> --as <alias>`],
     flags: [["--as <alias>", "the alias that was asked"]],
     examples: [`claude-ipc snooze msg-123 --as fable-ui`],
+  },
+  {
+    name: "done",
+    summary: "mark mail handled; it leaves the inbox",
+    usage: [`claude-ipc done <msg-id>... [--as <alias>]`],
+    flags: [["--as <alias>", "the alias that holds the mail; default is this session"]],
+    examples: [`claude-ipc done msg-123`, `claude-ipc done msg-123 msg-124`],
+    notes: [
+      "An inform shown to you by a hook is already ended; this is for the rest, or anything you have dealt with.",
+      "An ask someone still waits on is kept, with the reason: reply or decline settles it.",
+      "Project mail is not ended here, since everyone working there shares it.",
+    ],
   },
   {
     name: "cancel",
@@ -393,7 +406,7 @@ const GROUPS: Group[] = [
     rows: [
       ["send", "message a session or a project directory"],
       ["reply", "answer an ask by its message id"],
-      ["accept decline snooze", "settle an ask you were sent"],
+      ["accept decline snooze done", "settle mail you were sent"],
       ["cancel supersede", "take back or replace what you sent"],
     ],
   },

@@ -211,6 +211,26 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     expect(captured("cancel")[0]).toMatchObject({ corrId: "msg-1" });
   });
 
+  test("send --wake reaches the broker on an inform and is refused for a query; done --as ends one note", async () => {
+    await cli(["send", "--to", "peer", "--from", "me", "--wake", "PR 41 reviewed"]);
+    expect(captured("send")[0]).toMatchObject({ kind: "inform", wake: true });
+    seen = [];
+    expect(await cli(["send", "--to", "peer", "--from", "me", "--kind", "query", "--wake", "which port?"])).toBe(2);
+    expect(captured("send")).toEqual([]); // refused before the broker saw anything
+    const note = await new Client(sock, undefined, join(scratch, "tokens")).send({ from: "peer", to: "me", kind: "inform", body: "fyi" });
+    seen = [];
+    mkdirSync(config.tokensDir, { recursive: true });
+    writeFileSync(join(config.tokensDir, "me"), readFileSync(join(scratch, "tokens", "me")), { mode: 0o600 });
+    try {
+      expect(await cli(["done", note.msgId, "--as", "me"])).toBe(0);
+      expect(captured("done")[0]).toMatchObject({ alias: "me", msgIds: [note.msgId] });
+      const ask = await new Client(sock, undefined, join(scratch, "tokens")).send({ from: "peer", to: "me", kind: "query", body: "which port?" });
+      expect(await cli(["done", ask.msgId, "--as", "me"])).toBe(1); // a question someone waits on is kept, so nothing ended
+    } finally {
+      rmSync(join(config.tokensDir, "me"), { force: true });
+    }
+  });
+
   test("register: --as and --tty reach the broker (needs a session id)", async () => {
     const prev = process.env.CLAUDE_CODE_SESSION_ID;
     process.env.CLAUDE_CODE_SESSION_ID = "sid-fw-reg";

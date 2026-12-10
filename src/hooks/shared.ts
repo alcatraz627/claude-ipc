@@ -332,8 +332,32 @@ export async function deliverContext(
     if (messages.length) blocks.push(index === 0
       ? formatMessages(messages, alias, projectDir)
       : formatProjectMessages(messages, projectDir!, alias));
+    if (index === 0) await endShown(client, alias, messages);
   }
   return blocks.length ? blocks.join("\n\n") : null;
+}
+
+/**
+ * True when showing this message to the session is all it needs: a note nobody owes an
+ * answer to, or a chase for an ask that is already settled.
+ *
+ * The owner's own notes are not included. Their words stay in the inbox until someone
+ * ends them on purpose.
+ */
+export function readOnceShown(m: InMsg): boolean {
+  if (m.askState === "responded" || m.askState === "cancelled") return true;
+  return m.kind === "inform" && m.fromAlias !== USER_SENTINEL && !owesReply(m);
+}
+
+/** End the notes the session was just shown, so a box of notices drains itself. Best effort. */
+async function endShown(client: Client, alias: string, messages: InMsg[]): Promise<void> {
+  const ids = messages.filter(readOnceShown).map((m) => m.id);
+  if (!ids.length) return;
+  try {
+    await client.done(alias, ids);
+  } catch {
+    // the notes stay in the inbox, where `claude-ipc done` can still end them
+  }
 }
 
 /** Render project-addressed mail with its shared-ownership framing. */

@@ -55,11 +55,30 @@ describe("hooks — proactive delivery", () => {
     expect(ctx).not.toContain("tell your user");
   });
 
-  test("a delivered message is still actionable via ipc_check", async () => {
-    await client.send({ from: "alice", to: "bob", kind: "inform", body: "hi" });
+  test("a delivered ask is still actionable via ipc_check", async () => {
+    await client.send({ from: "alice", to: "bob", kind: "query", body: "hi?" });
     await deliverContext(client, "bob", "hook"); // marks delivered, not consumed
     const inbox = await client.check("bob");
-    expect(inbox.messages.map((m: { body: string }) => m.body)).toEqual(["hi"]);
+    expect(inbox.messages.map((m: { body: string }) => m.body)).toEqual(["hi?"]);
+  });
+
+  test("a note shown by a hook counts as read; a question or a request stays until answered", async () => {
+    await client.send({ from: "alice", to: "bob", kind: "inform", body: "build is green" });
+    await client.send({ from: "alice", to: "bob", kind: "inform", body: "can you check the build?" });
+    await client.send({ from: "alice", to: "bob", kind: "request", body: "run deploy" });
+    await deliverContext(client, "bob", "hook");
+    const left = (await client.check("bob")).messages.map((m: { body: string }) => m.body);
+    expect(left.sort()).toEqual(["can you check the build?", "run deploy"]);
+  });
+
+  test("done ends handled mail, keeps an ask someone waits on, and refuses ids it cannot find", async () => {
+    const note = await client.send({ from: "alice", to: "bob", kind: "inform", body: "fyi" });
+    const ask = await client.send({ from: "alice", to: "bob", kind: "query", body: "which port?" });
+    const res = await client.done("bob", [note.msgId, ask.msgId, "msg-nope"]);
+    expect(res.ended).toEqual([note.msgId]);
+    expect(res.kept.map((k) => k.id).sort()).toEqual([ask.msgId, "msg-nope"].sort());
+    expect((await client.check("bob")).messages.map((m: { id: string }) => m.id)).toEqual([ask.msgId]);
+    expect((await client.done("alice", [note.msgId])).kept[0]!.why).toContain("not waiting in your mailbox");
   });
 
   test("resume drains the offline backlog in order", async () => {
@@ -167,10 +186,11 @@ describe("hooks — formatting + install", () => {
     expect(s).toContain("[timeout]");
   });
 
-  test("mergeHooks is additive and idempotent across the 3 events", () => {
+  test("mergeHooks is additive and idempotent across the 4 events, PostToolUse included", () => {
     const once = mergeHooks({}, "/repo");
     const twice = mergeHooks(once, "/repo");
     const events = Object.keys(ipcHookCommands("/repo"));
+    expect(events).toContain("PostToolUse");
     expect(Object.keys(twice.hooks ?? {}).sort()).toEqual(events.sort());
     for (const e of events) {
       expect((twice.hooks?.[e] ?? []).length).toBe(1); // not duplicated on re-run

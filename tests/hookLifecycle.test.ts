@@ -96,6 +96,63 @@ describe("hook lifecycle — the wiring, not just the RPC", () => {
     expect(await runHook("userPromptSubmit.ts", session)).not.toContain("project mail arrived");
   });
 
+  test("PostToolUse shows mail that arrives mid-turn once, and prints nothing for an empty box", async () => {
+    const alias = "hl-ptu";
+    const session = { session_id: "sid-hl-ptu", cwd: projDir, session_title: alias, hook_event_name: "PostToolUse", tool_name: "Bash" };
+    const client = new Client(sock, undefined, join(HOME, "tokens"));
+    await client.register(alias, { sessionId: session.session_id, cwd: projDir });
+    expect(await runHook("postToolUse.ts", session)).toBe("");
+    await client.send({ from: "hl-mailer", to: alias, kind: "inform", body: "mid-turn note" });
+    await client.send({ from: "hl-mailer", to: alias, kind: "query", body: "mid-turn question?" });
+    const first = JSON.parse(await runHook("postToolUse.ts", session)) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
+    expect(first.hookSpecificOutput.hookEventName).toBe("PostToolUse");
+    expect(first.hookSpecificOutput.additionalContext).toContain("mid-turn note");
+    expect(first.hookSpecificOutput.additionalContext).toContain("mid-turn question?");
+    expect(await runHook("postToolUse.ts", session)).toBe(""); // shown once, never again
+    // the note counted as read; the question still waits for an answer
+    expect((await client.check(alias)).messages.map((m: { body: string }) => m.body)).toEqual(["mid-turn question?"]);
+  });
+
+  test("PostToolUse with the broker down prints nothing and returns at once", async () => {
+    const proc = Bun.spawn(["bun", "run", `${import.meta.dir}/../src/hooks/postToolUse.ts`], {
+      env: { ...process.env, CLAUDE_IPC_HOME: HOME, CLAUDE_IPC_SOCKET: join(HOME, "nobody-home.sock") },
+      stdin: new TextEncoder().encode(JSON.stringify({ session_id: "sid-hl-down", cwd: projDir })),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(await new Response(proc.stdout).text()).toBe("");
+    expect(await proc.exited).toBe(0);
+  });
+
+  test("the Stop hook nudges a big unread pile once per session, and never blocks a small one", async () => {
+    const alias = "hl-pile";
+    const session = { session_id: "sid-hl-pile", cwd: projDir, session_title: alias };
+    const client = new Client(sock, undefined, join(HOME, "tokens"));
+    await client.register(alias, { sessionId: session.session_id, cwd: projDir });
+    await client.send({ from: "hl-mailer", to: alias, kind: "inform", body: "one note" });
+    expect(await runHook("stop.ts", session)).toBe(""); // a single young note never holds the turn
+    for (let i = 0; i < 11; i++) await client.send({ from: "hl-mailer", to: alias, kind: "inform", body: `bot notice ${i}` });
+    const first = JSON.parse(await runHook("stop.ts", session)) as { decision: string; reason: string };
+    expect(first.decision).toBe("block");
+    expect(first.reason).toContain("12 unread for hl-pile");
+    expect(first.reason).toContain("hl-mailer 12");
+    expect(await runHook("stop.ts", session)).toBe(""); // the second turn end is left alone
+  });
+
+  test("a question already reminded about does not hide a growing pile from the Stop hook", async () => {
+    const alias = "hl-pile2";
+    const session = { session_id: "sid-hl-pile2", cwd: projDir, session_title: alias };
+    const client = new Client(sock, undefined, join(HOME, "tokens"));
+    await client.register(alias, { sessionId: session.session_id, cwd: projDir });
+    await client.send({ from: "hl-mailer", to: alias, kind: "query", body: "still open?", replyByS: 300 });
+    expect(await runHook("stop.ts", session)).toContain("you haven't answered"); // its one block
+    for (let i = 0; i < 11; i++) await client.send({ from: "hl-mailer", to: alias, kind: "inform", body: `bot notice ${i}` });
+    expect(await runHook("stop.ts", session)).toContain("12 unread for hl-pile2");
+    const after = await runHook("stop.ts", session);
+    expect(after).toContain("Still awaiting your reply");
+    expect(after).not.toContain("unread");
+  });
+
   test("sessionStart surfaces the dead predecessor on a FRESH start", async () => {
     const out = await runHook("sessionStart.ts", {
       session_id: "sid-hl-fresh",
