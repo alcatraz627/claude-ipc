@@ -773,6 +773,7 @@ export class Router {
       if (isProjectAddress(addr)) continue; // project mail is not orphaned — it waits by design
       const e = entries.get(addr);
       if (e && e.status !== "offline") continue; // owner can still wake — not an orphan
+      if (e?.service) continue; // a service never heartbeats, so "dead session" is always false for it
       if (dir && (!e?.cwd || !withinProject(e.cwd, dir))) continue;
       const msgs = this.backend.pending(addr);
       const row: (typeof out)[number] = {
@@ -1529,6 +1530,7 @@ export class Router {
       if (isProjectAddress(addr)) continue;
       const e = this.registry.get(addr);
       if (e && e.status !== "offline") continue;
+      if (e?.service) continue; // same as the orphans verb: a service is not a dead session
       const msgs = this.backend.pending(addr);
       const chase = msgs.filter((m) => m.fromAlias === "ipc").length;
       orphans.push({

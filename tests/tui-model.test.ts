@@ -16,6 +16,7 @@ import {
   dedupeMessages,
   fabricOverview,
   filterMessages,
+  defaultRoster,
   filterRoster,
   sortRoster,
   trafficSparkline,
@@ -107,6 +108,21 @@ describe("groupRoster", () => {
   test("peer-chosen alias text is neutralized for display", () => {
     const rows = groupRoster([peer({ alias: "evil\x1b[31m", sessionId: "sid-9" })]);
     expect(rows[0]!.alias).toBe("evil");
+  });
+});
+
+describe("defaultRoster", () => {
+  test("the owner's offline row stays on the roster beside live sessions and your own row", () => {
+    const rows = groupRoster(
+      [
+        peer({ alias: "me", sessionId: "s-me", status: "offline" }),
+        peer({ alias: "user", sessionId: "svc:user", status: "offline", service: true }),
+        peer({ alias: "live-one", sessionId: "s-live" }),
+        peer({ alias: "gone", sessionId: "s-gone", status: "offline" }),
+      ],
+      "me",
+    );
+    expect(defaultRoster(rows).map((r) => r.alias).sort()).toEqual(["live-one", "me", "user"]);
   });
 });
 

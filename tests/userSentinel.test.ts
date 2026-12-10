@@ -100,6 +100,25 @@ describe("the user sentinel — broker guard", () => {
     expect(registry.get("user")).not.toBeNull();
   });
 
+  test("mail waiting in a service mailbox is not an orphan: it never heartbeats, so it is not a dead session", () => {
+    tokens.set("user", registry.openOwnerSession("desk", true, 0));
+    okOf(call("register", { alias: "user", sessionId: "svc:user", service: true }, "user"));
+    const p = okOf(call("register", { alias: "agent-a", sessionId: "sid-a", cwd: "/w" }));
+    tokens.set("agent-a", p.token as string);
+    okOf(call("send", { from: "agent-a", to: "user", kind: "inform", body: "for the owner" }, "agent-a"));
+    // a real dead session with mail, so the list is not vacuously empty
+    const d = okOf(call("register", { alias: "gone-b", sessionId: "sid-b", cwd: "/w" }));
+    tokens.set("gone-b", d.token as string);
+    okOf(call("send", { from: "agent-a", to: "gone-b", kind: "inform", body: "left behind" }, "agent-a"));
+    clock += 10 * 3600;
+    const aliases = (okOf(call("orphans", {})).orphans as { alias: string }[]).map((o) => o.alias);
+    expect(aliases).toContain("gone-b");
+    expect(aliases).not.toContain("user");
+    const hub = (okOf(call("asks", {})).orphans as { alias: string }[]).map((o) => o.alias);
+    expect(hub).toContain("gone-b");
+    expect(hub).not.toContain("user");
+  });
+
   test("the sentinel can speak: a send from user delivers like any peer's", () => {
     tokens.set("user", registry.openOwnerSession("desk", true, 0));
     okOf(call("register", { alias: "user", sessionId: "svc:user", service: true }, "user"));

@@ -7,6 +7,7 @@
  * empty inbox. Glyphs and colour names come from `glyphs.ts`, shared with `-i`.
  */
 
+import { USER_SENTINEL } from "./authority.ts";
 import type { Client } from "./client.ts";
 import { kindColorName, sgr, STATUS_COLOR_NAME, STATUS_GLYPH, type PeerStatus } from "./glyphs.ts";
 
@@ -77,9 +78,9 @@ export async function monitorSnapshot(
   const recent = all.slice(-10);
 
   const header = dim(`claude-ipc · ${clock(Math.floor(Date.now() / 1000))}${opts.quitHint ? " · q quit" : ""}`);
-  // Show the real current actors (live/idle) in full; collapse the offline
-  // graveyard to a count so dead ephemeral sessions don't bury the roster.
-  const active = peers.filter((p) => p.status !== "offline");
+  // Show the real current actors (live/idle) in full, plus the owner's mailbox, which is
+  // never "live"; collapse the offline graveyard to a count so dead sessions don't bury it.
+  const active = peers.filter((p) => p.status !== "offline" || p.alias === USER_SENTINEL);
   const offline = peers.length - active.length;
   const plines = active.length
     ? active.map((p) => `  ${statusDot(p.status)} ${bold(p.alias)}  ${dim(p.cwd)}`)

@@ -36,6 +36,20 @@ describe("monitor glyphs are the dashboard's glyphs", () => {
     expect(frame).toContain(`${STATUS_GLYPH.idle} p-idle`);
     expect(frame).not.toContain("◐");
   });
+
+  test("the owner's mailbox is listed while offline, and the count of offline rows leaves it out", async () => {
+    const frame = await monitorSnapshot(
+      viewer([
+        { alias: "user", status: "offline" },
+        { alias: "p-live", status: "live" },
+        { alias: "p-off", status: "offline" },
+      ]),
+      { color: false },
+    );
+    expect(frame).toContain(`${STATUS_GLYPH.offline} user`);
+    expect(frame).toContain("+1 offline");
+    expect(frame).not.toContain("p-off");
+  });
 });
 
 describe("colour gate", () => {

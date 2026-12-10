@@ -26,6 +26,7 @@ import {
   copyFieldsForPeer,
   copyFieldsForProject,
   deliveryLines,
+  defaultRoster,
   fabricOverview,
   fabricState,
   inboxFabricState,
@@ -243,7 +244,7 @@ function App({ client }: { client: Client }) {
     // instead of impersonating "owes nothing" (review #16)
     (row) => sessionCounts(row)?.owed ?? -1,
   );
-  const visible = filter || offlineExpanded ? matched : matched.filter((r) => r.status !== "offline" || r.you);
+  const visible = filter || offlineExpanded ? matched : defaultRoster(matched);
   const offlineHidden = matched.length - visible.length;
   const selClamped = Math.min(sel, Math.max(0, visible.length - 1));
   const selected: RosterRow | undefined = visible[selClamped];

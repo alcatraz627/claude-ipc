@@ -7,6 +7,7 @@
  * text: everything that ends up on screen passes through `sanitizeInline`.
  */
 
+import { USER_SENTINEL } from "../authority.ts";
 import type { Message, RegistryEntry } from "../models.ts";
 import { humanAge } from "../models.ts";
 
@@ -95,6 +96,11 @@ export function groupRoster(peers: RegistryEntry[], selfAlias?: string): RosterR
       a.alias.localeCompare(b.alias),
   );
   return rows;
+}
+
+/** Rows shown before "show offline": live and idle sessions, your own row, and the owner's mailbox. */
+export function defaultRoster(rows: RosterRow[]): RosterRow[] {
+  return rows.filter((r) => r.status !== "offline" || r.you || r.alias === USER_SENTINEL);
 }
 
 /**
