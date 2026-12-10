@@ -5,15 +5,20 @@
  */
 
 import { beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
+import { startBroker } from "../src/broker/server.ts";
+import { Client } from "../src/client.ts";
 import { config } from "../src/config.ts";
+import { checkLoginPassword } from "../src/loginCheck.ts";
 import type { RegistryEntry } from "../src/models.ts";
 import type { Request, Response } from "../src/protocol.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
-import { actingCandidates } from "../src/tui/identity.ts";
+import { fetchFabric } from "../src/tui/data.ts";
+import { actingCandidates, unlockOwner } from "../src/tui/identity.ts";
 
 describe("the user sentinel — broker guard", () => {
   let router: Router;
@@ -108,6 +113,43 @@ describe("the user sentinel — CLI refuses it in an agent's shell", () => {
       else process.env.CLAUDE_CODE_SESSION_ID = saved.id;
       if (saved.cc === undefined) delete process.env.CLAUDECODE;
       else process.env.CLAUDECODE = saved.cc;
+    }
+  });
+});
+
+describe("the owner view: the login password opens every mailbox", () => {
+  test("the password goes to dscl on stdin; a wrong one refuses, a right one opens the owner view and another session's mail", async () => {
+    const calls: { argv: string[]; stdin: string }[] = [];
+    const dscl = (good: string) => async (argv: string[], stdin: string) => {
+      calls.push({ argv, stdin });
+      return stdin === good ? 0 : 10;
+    };
+    expect(await checkLoginPassword("hunter2", dscl("hunter2"), "owner")).toBe(true);
+    expect(calls[0]).toEqual({ argv: ["dscl", ".", "-authonly", "owner"], stdin: "hunter2" }); // never on the command line
+    expect(await checkLoginPassword("two\nlines", dscl("two\nlines"), "owner")).toBe(false);
+    expect(calls.length).toBe(1); // refused before dscl ever ran
+    const check = (p: string) => checkLoginPassword(p, dscl("hunter2"), "owner");
+    expect(await unlockOwner("nope", check)).toBeNull();
+    expect(await unlockOwner("hunter2", check)).toEqual({ alias: "user", mode: "owner" });
+
+    const backend = new MemoryBackend(1000);
+    const registry = new Registry(backend, () => 1000, { idleS: 300, offlineS: 1800 });
+    let n = 0;
+    const broker = startBroker({ router: new Router(backend, registry, () => 1000, () => `msg-o${++n}`, null), socketPath: `/tmp/cipc-owner-${process.pid}.sock` });
+    try {
+      const desk = new Client(broker.socketPath, undefined, mkdtempSync(join(tmpdir(), "cipc-owner-"))); // holds only the owner token
+      const agents = new Client(broker.socketPath, undefined, mkdtempSync(join(tmpdir(), "cipc-agents-")));
+      await desk.register("user", { sessionId: "svc:user", cwd: "/", service: true });
+      await agents.register("agent-a", { sessionId: "sid-a", cwd: "/w" });
+      await agents.register("agent-b", { sessionId: "sid-b", cwd: "/w" });
+      await agents.send({ from: "agent-b", to: "agent-a", kind: "inform", body: "the parser is green" });
+      const owner = await fetchFabric(desk, "user", false, true);
+      expect(owner.peerInboxes.get("agent-a")?.map((m) => m.body)).toEqual(["the parser is green"]);
+      const shut = await fetchFabric(desk, undefined, false, false);
+      expect(shut.peerInboxes.get("agent-a")).toBeNull(); // without the owner view, not ours to read
+      await expect(desk.check("agent-a", true)).rejects.toThrow(/unauthorized/); // the owner looks; it never takes the mail
+    } finally {
+      broker.stop();
     }
   });
 });

@@ -17,9 +17,13 @@ export interface TextFieldProps {
   active: boolean;
   prefix?: string;
   placeholder?: string;
+  /** Show a dot for each character, for a password. */
+  mask?: boolean;
 }
 
-export function TextField({ value, onChange, onSubmit, onCancel, active, prefix = "", placeholder }: TextFieldProps) {
+export function TextField({ value, onChange, onSubmit, onCancel, active, prefix = "", placeholder, mask = false }: TextFieldProps) {
+  // Editing works on the real text; only what is drawn is masked.
+  const shown = mask ? "•".repeat(value.length) : value;
   const [cursor, setCursor] = useState(value.length);
   useEffect(() => {
     if (cursor > value.length) setCursor(value.length);
@@ -73,13 +77,13 @@ export function TextField({ value, onChange, onSubmit, onCancel, active, prefix 
       </Text>
     );
   }
-  const at = value[cursor] ?? " ";
+  const at = shown[cursor] ?? " ";
   return (
     <Text>
       {prefix}
-      {value.slice(0, cursor)}
+      {shown.slice(0, cursor)}
       {active ? <Text backgroundColor={theme.accent} color="ansi:black">{at}</Text> : null}
-      {active ? value.slice(cursor + 1) : value.slice(cursor)}
+      {active ? shown.slice(cursor + 1) : shown.slice(cursor)}
     </Text>
   );
 }

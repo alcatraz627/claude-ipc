@@ -196,6 +196,35 @@ export function AskInput({
   );
 }
 
+/** The owner's way in: the macOS login password, checked and then forgotten. */
+export function PasswordInput({
+  value,
+  checking,
+  onChange,
+  onSubmit,
+  onCancel,
+}: {
+  value: string;
+  checking: boolean;
+  onChange: (v: string) => void;
+  onSubmit: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Frame title="owner view">
+      <Box flexDirection="column" marginTop={1}>
+        <Text dim>macOS login password · not stored</Text>
+        <Box marginTop={1}>
+          <TextField value={value} onChange={onChange} onSubmit={onSubmit} onCancel={onCancel} active={!checking} prefix="> " placeholder="password" mask />
+        </Box>
+      </Box>
+      <Box marginTop={1}>
+        <Text dim>{checking ? "checking" : "enter check · esc back"}</Text>
+      </Box>
+    </Frame>
+  );
+}
+
 const HELP_LINES: [string, string][] = [
   ["tab / 1-5", "switch view"],
   ["↑↓ / jk", "move selection"],

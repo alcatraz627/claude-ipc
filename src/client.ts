@@ -257,6 +257,10 @@ export class Client {
   check(alias: string, consume = false): Promise<any> {
     return this.call("check", { alias, consume }, alias);
   }
+  /** Look into any session's mailbox with the owner's token. A peek: nothing is consumed. */
+  peekAsOwner(alias: string): Promise<any> {
+    return this.call("check", { alias, consume: false }, "user");
+  }
   deliver(alias: string, via: "hook" | "resume" | "channel"): Promise<any> {
     return this.call("deliver", { alias, via }, alias);
   }
@@ -380,11 +384,14 @@ export interface Viewer {
   asksAll(): Promise<any>;
 }
 
-/** Wrap an existing Client as a Viewer. The wrapper is the whole implementation. */
-export function viewerOf(c: Client): Viewer {
+/**
+ * Wrap an existing Client as a Viewer. The wrapper is the whole implementation.
+ * In the owner's view every mailbox is peeked with the owner token rather than each session's own.
+ */
+export function viewerOf(c: Client, ownerView = false): Viewer {
   return {
     list: () => c.list(),
-    peek: (alias) => c.check(alias, false),
+    peek: (alias) => (ownerView ? c.peekAsOwner(alias) : c.check(alias, false)),
     peekProject: (dir, asAlias) => c.checkProject(dir, false, asAlias),
     history: (q, asAlias, operator) => c.history(q ?? {}, asAlias, operator ?? false),
     status: (msgId, asAlias) => c.status(msgId, asAlias, false),

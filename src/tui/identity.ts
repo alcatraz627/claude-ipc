@@ -10,14 +10,24 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readAliasForSession } from "../aliasStore.ts";
 import { config } from "../config.ts";
+import { checkLoginPassword } from "../loginCheck.ts";
 import type { RegistryEntry } from "../models.ts";
 import { sanitizeInline } from "./model.ts";
 
 export interface Identity {
   alias: string;
   // "session" = this shell IS a registered session; "acting-as" = a human
-  // borrowed an alias (shown in the status bar); "none" = read-only.
-  mode: "session" | "acting-as" | "none";
+  // borrowed an alias (shown in the status bar); "owner" = the owner, past the
+  // password check, reading every mailbox; "none" = read-only.
+  mode: "session" | "acting-as" | "owner" | "none";
+}
+
+/**
+ * The owner's identity, once the macOS login password checks out; null when it does not.
+ * The password is passed through to the check and kept nowhere.
+ */
+export async function unlockOwner(password: string, check: (p: string) => Promise<boolean> = checkLoginPassword): Promise<Identity | null> {
+  return (await check(password)) ? { alias: USER_SENTINEL, mode: "owner" } : null;
 }
 
 /** One pickable identity, carrying enough session context to tell lookalikes apart. */

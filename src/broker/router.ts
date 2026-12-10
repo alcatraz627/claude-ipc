@@ -255,11 +255,15 @@ export class Router {
     };
   }
 
-  /** Refuse anyone but the holder of the owner's own token: the `user` row's token. */
-  private requireOwnerToken(req: Request, what: string): Response | null {
+  /** Does the request carry the owner's own token, the `user` row's? */
+  private isOwnerToken(req: Request): boolean {
     const tok = this.registry.tokenOf("user");
-    if (!tok || req.token !== tok) return fail("unauthorized", `only the owner can ${what}; that takes the owner token`);
-    return null;
+    return Boolean(tok && req.token === tok);
+  }
+
+  /** Refuse anyone but the holder of the owner's own token. */
+  private requireOwnerToken(req: Request, what: string): Response | null {
+    return this.isOwnerToken(req) ? null : fail("unauthorized", `only the owner can ${what}; that takes the owner token`);
   }
 
   /** The owner makes an agent name coordinator for one project. Kept until revoked. */
@@ -529,9 +533,11 @@ export class Router {
       });
     }
     if (!a.alias) return fail("bad_args", "check needs alias");
-    const denied = this.requireOwner(req, a.alias); // only the owner reads its inbox
-    if (denied) return denied;
     const consume = a.consume ?? false;
+    // Only the mailbox's holder reads it, and the human owner may look into any of them: a
+    // peek with the owner token, which never consumes, so nobody's mail is taken from them.
+    const denied = this.requireOwner(req, a.alias);
+    if (denied && (consume || !this.isOwnerToken(req))) return denied;
     const boxes = this.sessionBoxes(a.alias);
     const states = this.stateMap(boxes); // read before a consume flips them
     const messages = this.dedupeById(boxes.flatMap((addr) => this.backend.pending(addr, { consume })));

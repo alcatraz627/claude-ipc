@@ -18,7 +18,7 @@ import { copyToClipboard } from "./clipboard.ts";
 import { ComposePanel, KINDS, REPLY_BY_OPTIONS, type ComposeState, type ComposeStep } from "./compose.tsx";
 import { EMPTY_SNAPSHOT, fetchFabric, type FabricSnapshot } from "./data.ts";
 import { editInEditor } from "./editor.ts";
-import { actingCandidates, sessionIdentity, type ActingCandidate, type Identity } from "./identity.ts";
+import { actingCandidates, sessionIdentity, unlockOwner, USER_SENTINEL, type ActingCandidate, type Identity } from "./identity.ts";
 import {
   actionsFor,
   copyFieldsForMessage,
@@ -45,7 +45,7 @@ import {
 } from "./model.ts";
 import { LogView, OrphansView, ProjectsView } from "./views/browse.tsx";
 import type { EditState } from "./widgets/textarea-ops.ts";
-import { AskInput, CopyMenu, Help, IdentityPicker, Overview, QuitGuard } from "./modals.tsx";
+import { AskInput, CopyMenu, Help, IdentityPicker, Overview, PasswordInput, QuitGuard } from "./modals.tsx";
 import { theme } from "./theme.ts";
 import { InboxList, MessagePane } from "./views/inbox.tsx";
 import { HomeView, type Pane } from "./views/peers.tsx";
@@ -65,6 +65,7 @@ type Modal =
   | { t: "identity"; candidates: ActingCandidate[]; sel: number; showOffline: boolean; hidden: number }
   | { t: "reply"; msg: Message; value: string }
   | { t: "decline"; msg: Message; value: string }
+  | { t: "password"; value: string; checking: boolean }
   | ComposeState
   | null;
 
@@ -153,7 +154,7 @@ function App({ client }: { client: Client }) {
     }
     inFlight.current = true;
     try {
-      const snap = await fetchFabric(client, identity?.alias, logOperator);
+      const snap = await fetchFabric(client, identity?.alias, logOperator, identity?.mode === "owner");
       // while $EDITOR owns the terminal, any render would scribble over it
       if (!editorBusyRef.current) setSnapshot(snap);
     } finally {
@@ -506,6 +507,20 @@ function App({ client }: { client: Client }) {
     setTimeout(() => void refreshRef.current(), 800); // the CURRENT refresh — an identity picked within 800ms must not be lost (review #14)
   }
 
+  /** Check the typed password, then open the owner's view or say it was wrong. The typed text is dropped either way. */
+  async function submitPassword(value: string): Promise<void> {
+    setModal({ t: "password", value: "", checking: true });
+    const owner = await unlockOwner(value);
+    setModal(null);
+    setIdentitySettled(true);
+    if (owner) {
+      setIdentity(owner);
+      setToast({ text: "owner view · every mailbox", kind: "ok" });
+    } else {
+      setToast({ text: "wrong password · read-only", kind: "err" });
+    }
+  }
+
   function openIdentityPicker(): void {
     const candidates = actingCandidates(snapshot.peers);
     if (candidates.length === 0) return setToast({ text: "no registered identities to act as", kind: "err" });
@@ -527,7 +542,7 @@ function App({ client }: { client: Client }) {
   function dispatchOne(input: string, key: KeyFlags): void {
     // -- modal level: an open modal owns every key --
     if (modal) {
-      if (modal.t === "reply" || modal.t === "decline") return; // TextField owns these keys
+      if (modal.t === "reply" || modal.t === "decline" || modal.t === "password") return; // TextField owns these keys
       if (modal.t === "compose") {
         const c = modal;
         if (c.step === "body") return; // TextArea owns the body step's keys
@@ -602,6 +617,8 @@ function App({ client }: { client: Client }) {
         }
         if (key.return) {
           const alias = modal.candidates[modal.sel]!.alias;
+          // The owner's identity opens only past the macOS login password.
+          if (alias === USER_SENTINEL) return setModal({ t: "password", value: "", checking: false });
           setIdentity({ alias, mode: "acting-as" });
           setIdentitySettled(true);
           setModal(null);
@@ -808,7 +825,7 @@ function App({ client }: { client: Client }) {
           )}
           <Spacer />
           <Text dim>
-            {identity ? (identity.mode === "acting-as" ? `acting as ${identity.alias}` : identity.alias) : "read-only"}
+            {identity ? (identity.mode === "owner" ? "owner view" : identity.mode === "acting-as" ? `acting as ${identity.alias}` : identity.alias) : "read-only"}
           </Text>
           <Text dim>
             {paused ? "paused" : refreshedAgo === null ? "…" : `every ${CADENCES[refreshIdx]! / 1000}s · ${refreshedAgo}s`}
@@ -844,6 +861,14 @@ function App({ client }: { client: Client }) {
               value={modal.value}
               onChange={(v) => setModal((m) => (m && (m.t === "reply" || m.t === "decline") ? { ...m, value: v } : m))}
               onSubmit={() => void submitAskModal(modal)}
+              onCancel={() => setModal(null)}
+            />
+          ) : modal.t === "password" ? (
+            <PasswordInput
+              value={modal.value}
+              checking={modal.checking}
+              onChange={(v) => setModal((m) => (m?.t === "password" ? { ...m, value: v } : m))}
+              onSubmit={() => void submitPassword(modal.value)}
               onCancel={() => setModal(null)}
             />
           ) : modal.t === "compose" ? (

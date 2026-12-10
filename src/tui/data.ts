@@ -62,10 +62,12 @@ export const EMPTY_SNAPSHOT: FabricSnapshot = {
   unreadable: { myInbox: true, history: true, projects: true, orphans: true },
 };
 
-export async function fetchFabric(client: Client, selfAlias: string | undefined, operator = false): Promise<FabricSnapshot> {
-  // Every read in this pass goes through the Viewer — the type has no consume,
-  // no send, no register, so the polling loop CANNOT mutate the fabric.
-  const v = viewerOf(client);
+export async function fetchFabric(client: Client, selfAlias: string | undefined, operator = false, ownerView = false): Promise<FabricSnapshot> {
+  // Every read in this pass goes through the Viewer. The type has no consume,
+  // no send, no register, so the polling loop CANNOT mutate the fabric. The owner's
+  // view reads every mailbox and every body, after the password check that unlocked it.
+  const v = viewerOf(client, ownerView);
+  operator = operator || ownerView;
   const at = Math.floor(Date.now() / 1000);
   let peers: RegistryEntry[];
   try {
