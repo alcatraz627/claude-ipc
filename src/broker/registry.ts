@@ -9,7 +9,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { unlinkSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.ts";
 import { type Grant, type OwnerSession, type RegistryEntry } from "../models.ts";
@@ -357,11 +357,26 @@ export class Registry {
       if (e.service && e.lastSeen !== 0) continue;
       if (this.statusOf(e) !== "offline" || e.lastSeen >= beforeTs) continue;
       if (this.backend.pending(alias).length > 0) continue; // keep live mailboxes
+      const aliasFile = join(config.tokensDir, encodeURIComponent(alias));
+      if (e.token && existsSync(aliasFile)) {
+        const sessionDir = join(config.tokensDir, "@sessions");
+        const sessionFile = join(sessionDir, encodeURIComponent("sid-" + e.sessionId));
+        const candidates = this.backend.sessionTokens(e.sessionId);
+        try {
+          const cached = existsSync(sessionFile) && readFileSync(sessionFile, "utf8").trim();
+          if ((!cached || !candidates.includes(cached)) && candidates.includes(readFileSync(aliasFile, "utf8").trim())) {
+            // Siblings with different legacy tokens must choose their own on reconnect.
+            if (candidates.length !== 1) continue;
+            mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+            copyFileSync(aliasFile, sessionFile, constants.COPYFILE_EXCL);
+          }
+        } catch {
+          continue; // Keep the alias and its credential if the session copy cannot be secured.
+        }
+      }
       this.entries.delete(alias);
-      // The token authorizes nobody once the row is gone; delete the owner's
-      // token file too so the tokens dir doesn't outgrow the registry.
       try {
-        unlinkSync(join(config.tokensDir, encodeURIComponent(alias)));
+        unlinkSync(aliasFile);
       } catch {
         // no token file (legacy/unregistered) — nothing to remove
       }

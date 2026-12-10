@@ -1,4 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { config } from "../src/config.ts";
+import { Client } from "../src/client.ts";
+import { Router } from "../src/broker/router.ts";
+import { startBroker } from "../src/broker/server.ts";
 import { Registry } from "../src/broker/registry.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 import { SqliteBackend } from "../src/storage/sqliteBackend.ts";
@@ -53,6 +59,25 @@ describe("A1 · heartbeats and registration refresh the whole session, not one a
         }
       } finally { backend.close(); }
     }
+  });
+
+  test("pruning before the first migrated reconnect preserves the local credential", async () => {
+    const backend = new MemoryBackend();
+    const alias = "legacy-offline";
+    const info = { sessionId: "sid-" + alias, cwd: "/w" };
+    backend.saveRegistry([{ ...info, alias, token: "fixture-legacy", caps: [], pid: null, tty: null, lastSeen: 0, status: "offline" }]);
+    mkdirSync(config.tokensDir, { recursive: true });
+    writeFileSync(join(config.tokensDir, alias), "fixture-legacy", { mode: 0o600 });
+    const start = () => new Registry(backend, () => now, { idleS: 300, offlineS: 1800 });
+    expect(start().pruneOffline(now)).toBe(1);
+    const router = new Router(backend, start(), () => now, () => "unused");
+    const broker = startBroker({ router, socketPath: join(config.home, "legacy.sock") });
+    try {
+      const client = new Client(broker.socketPath);
+      const resumed = await client.register(alias, info, undefined, info.sessionId);
+      expect(resumed.registered).toBe(true);
+      expect((await new Client(broker.socketPath).register("legacy-sibling", info, undefined, info.sessionId)).registered).toBe(true);
+    } finally { broker.stop(); }
   });
 
   test("a heartbeat through one alias refreshes its sibling — statuses can never split", () => {
