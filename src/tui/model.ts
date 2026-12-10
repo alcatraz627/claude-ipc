@@ -451,6 +451,8 @@ export function fabricOverview(
   // sibling aliases share one box — the honest denominator is sessions, not aliases
   const peekedSids = new Set(snap.peers.filter((p) => peekedAliases.has(p.alias)).map((p) => p.sessionId));
   const un = snap.unreadable;
+  // peeks were tried (one per active peer) and every one failed: no mailbox was counted
+  const noneReadable = snap.peerInboxes.size > 0 && peekedSids.size === 0;
   const projPending = snap.projects.reduce((n, p) => n + p.pending, 0);
   const orphHeld = snap.orphans.reduce((n, o) => n + o.pending, 0);
   // With no registry read there is nothing to count: every figure below would be a zero nobody read.
@@ -472,8 +474,10 @@ export function fabricOverview(
       { label: "sessions", value: `${sessions.length} (${live} live · ${idle} idle · ${offline} offline)` },
       {
         label: "pending",
-        value: `${stats.unread} unread · ${stats.owed} owed  (across ${peekedSids.size} peeked session${peekedSids.size === 1 ? "" : "s"})`,
-        accent: stats.owed > 0,
+        value: noneReadable
+          ? "unknown · no mailbox could be read"
+          : `${stats.unread} unread · ${stats.owed} owed  (across ${peekedSids.size} peeked session${peekedSids.size === 1 ? "" : "s"})`,
+        accent: noneReadable || stats.owed > 0,
       },
       {
         label: "projects",
@@ -576,6 +580,16 @@ export function inboxHeader(s: InboxState): string {
   if (!s.identityKnown) return "inbox · no identity";
   if (s.unreadable) return "inbox · unreadable";
   return `inbox · ${s.count} ${s.owedOnly ? "owed" : "pending"}`;
+}
+
+/**
+ * The LOG list's heading line. A failed history read says unknown: a "0 messages"
+ * and a flat sparkline over it would be a count nobody read.
+ */
+export function logHeader(s: { spark: string; count: number; operator: boolean; unreadable: boolean }): string {
+  const bodies = `bodies: ${s.operator ? "OPERATOR (all)" : "party-scoped"} (o toggles)`;
+  if (s.unreadable) return `last 24h unknown · ${bodies}`;
+  return `last 24h ${s.spark} · ${s.count} messages · ${bodies}`;
 }
 
 /** The inbox pane's empty-state row, chosen from the state that made it empty. */

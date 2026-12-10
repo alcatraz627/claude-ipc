@@ -25,6 +25,7 @@ import {
   inboxFabricState,
   inboxHeader,
   inboxLine,
+  logHeader,
   logLine,
   rosterEmptyText,
   rosterFilterInvalid,
@@ -553,6 +554,31 @@ describe("unknown reads as unknown, never a zero: second pass", () => {
     }
     expect(rows({ brokerUp: false, at: 0 }).sessions).toBe("loading");
     expect(rows({ brokerUp: true, at: 1700000000 }).sessions).toMatch(/^0 /);
+  });
+
+  test("the pending row says unknown when every mailbox peek failed", () => {
+    const snap = {
+      brokerUp: true,
+      at: 1700000000,
+      peers: [peer({ alias: "a", sessionId: "sid-a" })],
+      peerInboxes: new Map<string, Message[] | null>([["a", null]]),
+      projects: [],
+      orphans: [],
+      history: [],
+    };
+    const pending = fabricOverview(snap, undefined).rows.find((r) => r.label === "pending")!;
+    expect(pending.value).toContain("unknown");
+    expect(pending.value).not.toMatch(/^\d/);
+    // no active peers means nothing was tried: a real zero
+    const none = fabricOverview({ ...snap, peers: [], peerInboxes: new Map() }, undefined).rows.find((r) => r.label === "pending")!;
+    expect(none.value).toMatch(/^0 unread/);
+  });
+
+  test("the LOG header says unknown when the history read failed", () => {
+    const h = { spark: "▁▂▃", count: 0, operator: false };
+    expect(logHeader({ ...h, unreadable: true })).toContain("unknown");
+    expect(logHeader({ ...h, unreadable: true })).not.toMatch(/0 messages|▁/);
+    expect(logHeader({ ...h, unreadable: false })).toContain("0 messages");
   });
 });
 

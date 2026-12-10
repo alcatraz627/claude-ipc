@@ -8,7 +8,7 @@
 import { Box, ScrollBox, Text } from "ink-terminal";
 import type { Message } from "../../models.ts";
 import type { OrphanBox, ProjectBox } from "../data.ts";
-import { ageLabel, inlineHead, logLine, sanitizeBlock, sanitizeInline } from "../model.ts";
+import { ageLabel, inlineHead, logHeader, logLine, sanitizeBlock, sanitizeInline } from "../model.ts";
 import { kindColor, theme } from "../theme.ts";
 import { TextField } from "../widgets/TextField.tsx";
 
@@ -210,7 +210,7 @@ export function LogView({
               placeholder="search bodies + routes (! = regex)"
             />
           )}
-          <Text dim>{`last 24h ${spark} · ${history.length} messages · bodies: ${operator ? "OPERATOR (all)" : "party-scoped"} (o toggles)`}</Text>
+          <Text dim>{logHeader({ spark, count: history.length, operator, unreadable })}</Text>
           <ScrollBox flexGrow={1}>
             {history.length === 0 && (
               <Text dim>{unreadable ? "history UNREADABLE: the read failed this pass" : "no traffic in the last 24h"}</Text>
