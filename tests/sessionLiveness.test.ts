@@ -31,6 +31,30 @@ describe("A1 · heartbeats and registration refresh the whole session, not one a
     }
   });
 
+  test("session binding survives last alias removal and registry restart", () => {
+    for (const backend of [new MemoryBackend(), new SqliteBackend()]) {
+      try {
+        for (const operation of ["release", "prune"]) {
+          const makeRegistry = () => new Registry(backend, () => now, { idleS: 300, offlineS: 1800 });
+          const before = makeRegistry();
+          const info = { sessionId: operation, cwd: "/w" };
+          const { token } = before.register("first", info);
+          if (!token) throw new Error("fixture registration failed");
+          if (operation === "release") expect(before.release("first")).toBe(true);
+          else {
+            before.leave("first");
+            expect(before.pruneOffline(now)).toBe(1);
+          }
+          const after = makeRegistry();
+          expect(after.tokenForSession(info.sessionId) === token).toBe(true);
+          expect(after.register("resumed", info).ok).toBe(false);
+          expect(after.register("resumed", info, token).token === token).toBe(true);
+          after.release("resumed");
+        }
+      } finally { backend.close(); }
+    }
+  });
+
   test("a heartbeat through one alias refreshes its sibling — statuses can never split", () => {
     now = 3000; // both aliases 2000s stale → would read offline
     registry.heartbeat("session-name");

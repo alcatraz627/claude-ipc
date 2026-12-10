@@ -70,7 +70,8 @@ export interface StorageBackend {
   originOf(corrId: string): Message | null;
 
   // registry warm-restart snapshot
-  saveRegistry(entries: RegistryEntry[]): void;
+  sessionTokens(sessionId: string): string[];
+  saveRegistry(entries: RegistryEntry[], bindings?: ReadonlyMap<string, string[]>): void;
   loadRegistry(): RegistryEntry[];
 
   // The owner's grants, kept apart from the roster so pruning or releasing a row never drops one.

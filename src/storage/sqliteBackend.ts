@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS project_claims (
 CREATE TABLE IF NOT EXISTS project_passes (
   msg_id TEXT, alias TEXT, PRIMARY KEY (msg_id, alias));
 
+CREATE TABLE IF NOT EXISTS session_bindings (
+  session_id TEXT PRIMARY KEY, tokens TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS registry_snapshot (
   alias TEXT PRIMARY KEY, session_id TEXT, cwd TEXT, caps TEXT,
   pid INTEGER, tty TEXT, last_seen REAL, status TEXT, token TEXT, succeeded_sid TEXT,
@@ -479,8 +482,16 @@ export class SqliteBackend implements StorageBackend {
     return m.kind === "inform" && this.getAwaiting(corrId) !== null ? m : null;
   }
 
-  saveRegistry(entries: RegistryEntry[]): void {
+  sessionTokens(sessionId: string): string[] {
+    const row = this.db.query<{ tokens: string }, [string]>("SELECT tokens FROM session_bindings WHERE session_id = ?").get(sessionId);
+    return row ? JSON.parse(row.tokens) : [];
+  }
+
+  saveRegistry(entries: RegistryEntry[], bindings?: ReadonlyMap<string, string[]>): void {
     const tx = this.db.transaction((rows: RegistryEntry[]) => {
+      for (const [sid, tokens] of bindings ?? []) {
+        this.db.run("INSERT OR REPLACE INTO session_bindings VALUES (?, ?)", [sid, JSON.stringify(tokens)]);
+      }
       this.db.run("DELETE FROM registry_snapshot");
       const stmt = this.db.query(
         `INSERT INTO registry_snapshot (alias, session_id, cwd, caps, pid, tty, last_seen, status, token, succeeded_sid, service)

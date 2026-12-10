@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.ts";
-import { sessionToken, type Grant, type OwnerSession, type RegistryEntry } from "../models.ts";
+import { type Grant, type OwnerSession, type RegistryEntry } from "../models.ts";
 import { withinProject } from "../projectAddress.ts";
 import type { StorageBackend } from "../storage/base.ts";
 
@@ -53,7 +53,13 @@ export class Registry {
         this.entries.set(e.alias, { ...e });
       }
     }
-    if (migrated) this.snapshot();
+    const bindings = new Map<string, string[]>();
+    for (const e of this.entries.values()) {
+      if (e.token && !bindings.has(e.sessionId) && !backend.sessionTokens(e.sessionId).length) {
+        bindings.set(e.sessionId, [e.token]);
+      }
+    }
+    if (migrated || bindings.size) this.snapshot(bindings);
   }
 
   /**
@@ -129,7 +135,7 @@ export class Registry {
       token,
     });
     this.touchSiblings(info.sessionId, alias); // registering IS a liveness signal for the whole session
-    this.snapshot();
+    this.snapshot(bound ? undefined : new Map([[sessionId, [token]]]));
     return { ok: true, replaced, token, ...(replaced && prev ? { previousSessionId: prev.sessionId } : {}) };
   }
 
@@ -182,7 +188,7 @@ export class Registry {
   }
 
   tokenForSession(sessionId: string): string | undefined {
-    return sessionToken(this.entries.values(), sessionId);
+    return this.backend.sessionTokens(sessionId)[0];
   }
 
   /** The capability token registered for an alias, or null if unknown/legacy. */
@@ -410,8 +416,8 @@ export class Registry {
     return "live";
   }
 
-  private snapshot(): void {
-    this.backend.saveRegistry([...this.entries.values()]);
+  private snapshot(bindings?: ReadonlyMap<string, string[]>): void {
+    this.backend.saveRegistry([...this.entries.values()], bindings);
   }
 }
 

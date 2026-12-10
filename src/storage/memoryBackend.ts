@@ -232,7 +232,14 @@ export class MemoryBackend implements StorageBackend {
     return m.kind === "inform" && this.awaiting.has(corrId) ? m : null;
   }
 
-  saveRegistry(entries: RegistryEntry[]): void {
+  private bindings = new Map<string, string[]>();
+
+  sessionTokens(sessionId: string): string[] {
+    return [...(this.bindings.get(sessionId) ?? [])];
+  }
+
+  saveRegistry(entries: RegistryEntry[], bindings?: ReadonlyMap<string, string[]>): void {
+    for (const [sid, tokens] of bindings ?? []) this.bindings.set(sid, [...tokens]);
     this.registry = entries.map((e) => ({ ...e, caps: [...e.caps] }));
   }
 

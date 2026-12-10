@@ -257,7 +257,7 @@ export class Client {
         const entries = db.loadRegistry();
         const sender = entries.find((row) => row.alias === args.from);
         const authenticated = !!sender?.token && sender.token === this.tokenFor(args.from);
-        if (ptr?.ownerQuote && (!authenticated || sessionToken(entries, ptr.ownerQuote.sessionId) !== sender.token || sender.sessionId !== ptr.ownerQuote.sessionId)) {
+        if (ptr?.ownerQuote && (!authenticated || (db.sessionTokens(sender.sessionId)[0] ?? sessionToken(entries, sender.sessionId)) !== sender.token || sender.sessionId !== ptr.ownerQuote.sessionId)) {
           throw new Error("Cannot bind the owner quote to the registered sender while the broker is down");
         }
         db.append(
@@ -290,14 +290,19 @@ export class Client {
     }
   }
 
-  async register(alias: string, info: RegisterInfo, sibling?: string): Promise<any> {
+  async register(alias: string, info: RegisterInfo, sibling?: string, invokingSession = process.env.CLAUDE_CODE_SESSION_ID): Promise<any> {
     // Present any token we already hold (proves a reconnect) and persist the one
     // the broker returns, so later ops from this and sibling processes authorize.
+    const sessionDir = join(this.tokensDir, "@sessions");
+    const sessionKey = "sid-" + info.sessionId;
+    const localSession = info.sessionId === invokingSession || (info.service && info.sessionId === `svc:${alias}`);
     const held = alias === OWNER ? undefined : this.tokenFor(alias) ?? this.registeredTokens.get(info.sessionId)
-      ?? (sibling && sibling !== OWNER ? this.tokenFor(sibling) : undefined);
+      ?? (sibling && sibling !== OWNER ? this.tokenFor(sibling) : undefined)
+      ?? (localSession ? readToken(sessionDir, sessionKey) : undefined);
     const res = await this.call("register", { alias, ...info }, alias, held);
     if (alias !== OWNER && typeof res?.token === "string") {
       writeToken(this.tokensDir, alias, res.token);
+      if (localSession) writeToken(sessionDir, sessionKey, res.token);
       this.registeredTokens.set(info.sessionId, res.token);
     }
     // The session this name came from must stop polling its mailbox. Its hooks read the

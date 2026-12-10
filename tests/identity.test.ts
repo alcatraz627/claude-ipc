@@ -69,6 +69,16 @@ describe("identity / token capability", () => {
     expect(re.registered).toBe(true);
   });
 
+  test("a new client for the invoking session can resume after releasing its last alias", async () => {
+    const dir = tmpTokens();
+    const info = { sessionId: "sid-resume", cwd: "/w" };
+    const client = new Client(broker.socketPath, undefined, dir);
+    const first = await client.register("old-name", info, undefined, info.sessionId);
+    await client.release("old-name");
+    const resumed = await new Client(broker.socketPath, undefined, dir).register("new-name", info, undefined, info.sessionId);
+    expect(resumed.token === first.token).toBe(true);
+  });
+
   test("tokens never appear in the public peer list", async () => {
     await owner.register("backend", { sessionId: "s1", cwd: "/x" });
     const { peers } = (await owner.list()) as { peers: { token?: unknown }[] };
