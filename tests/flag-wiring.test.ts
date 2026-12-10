@@ -235,7 +235,7 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     const proj = join(config.transcriptRoot, "-fw");
     mkdirSync(proj, { recursive: true });
     writeFileSync(
-      join(proj, "sid-fw-quote.jsonl"),
+      join(proj, "sid-me.jsonl"),
       JSON.stringify({ type: "user", uuid: "fw-u1", origin: { kind: "human" }, message: { content: "please go ahead and merge" } }) + "\n",
     );
     const prev = process.env.CLAUDE_CODE_SESSION_ID;
@@ -243,7 +243,7 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     try {
       await cli(["send", "--to", "peer", "--from", "me", "--quote", "go ahead and merge", "Q1"]);
       expect(captured("send")[0]).toMatchObject({
-        contextPtr: { ownerQuote: { words: "go ahead and merge", sessionId: "sid-fw-quote", entryUuid: "fw-u1" } },
+        contextPtr: { ownerQuote: { words: "go ahead and merge", sessionId: "sid-me", entryUuid: "fw-u1" } },
       });
       seen = [];
       expect(await cli(["send", "--to", "peer", "--from", "me", "--quote", "something never typed here", "Q2"])).toBe(2);

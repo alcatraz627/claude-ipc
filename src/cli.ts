@@ -719,8 +719,17 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
           console.error(`--quote, --card and --for-owner are different proofs. Pass one. NOTHING WAS SENT.`);
           return 2;
         }
+        let quoteSession: string | undefined;
+        if (flags["for-owner"] === true || flags.quote !== undefined) {
+          const { peers } = await client.list() as { peers: RegistryEntry[] };
+          quoteSession = peers.find((peer) => peer.alias === from)?.sessionId;
+          if (!quoteSession) {
+            console.error("Register the sender before attaching a transcript quote. NOTHING WAS SENT.");
+            return 2;
+          }
+        }
         if (flags["for-owner"] === true) {
-          const found = latestOwnerTurn(process.env.CLAUDE_CODE_SESSION_ID);
+          const found = latestOwnerTurn(quoteSession);
           if (!found.ok) {
             console.error(`--for-owner: ${found.detail}. NOTHING WAS SENT.`);
             return 2;
@@ -731,8 +740,7 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
             console.error(`--quote wants the owner's exact words, such as: --quote "go ahead and push it"`);
             return 2;
           }
-          const sid = process.env.CLAUDE_CODE_SESSION_ID;
-          const found = findOwnerQuote(flags.quote, sid);
+          const found = findOwnerQuote(flags.quote, quoteSession);
           if (!found.ok) {
             console.error(`--quote: ${found.detail}. NOTHING WAS SENT. Quote their words exactly, or ask them.`);
             return 2;
