@@ -32,7 +32,7 @@ export function railIfPeerMail(box: unknown): void {
   for (const m of msgs) {
     const trust = trustOf({ conversationId: m.conversationId, fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
     // A plain colleague's mail is the default and says nothing here; the rest name their tier.
-    if (trust && (trust.tier !== "colleague" || trust.coordinator || trust.detail)) {
+    if (trust && (trust.tier !== "colleague" || trust.coordinator || trust.detail || m.contextPtr?.sessionId?.startsWith("seat:"))) {
       const rule = TIER_RULE[trust.coordinator ? "coordinator" : trust.tier];
       console.error(`\n${m.id} from ${m.fromAlias}: ${trust.tag}. ${trust.detail ?? rule}`);
     }
@@ -278,6 +278,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   register: ["as", "tty", "service", "takeover"],
   release: [],
   verify: ["json"],
+  seat: ["peers", "ttl"],
   send: ["to", "to-project", "from", "source", "quote", "card", "for-owner", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "no-reply-expected", "body", "body-file"],
   reply: ["from", "corr", "status", "partial", "body", "body-file"],
   inbox: ["alias", "consume", "project"],
@@ -482,6 +483,10 @@ export async function run(
     return 2;
   }
 
+  if (config.seatTokenFile !== undefined && cmd !== "send" && cmd !== "inbox") {
+    console.error("A seat can only send or read its inbox.");
+    return 1;
+  }
   const allowedFlags = COMMAND_FLAGS[cmd];
   if (allowedFlags) {
     const unknown = Object.keys(flags).filter((f) => !allowedFlags.includes(f));
@@ -518,6 +523,31 @@ export async function run(
 
   try {
     switch (cmd) {
+      case "seat": {
+        const [action, name] = positional;
+        const parent = resolveSelfAlias();
+        if (!parent || !name || positional.length !== 2 || (action !== "open" && action !== "close")) {
+          console.error("From a registered session, use claude-ipc seat open <name> or seat close <name>.");
+          return 2;
+        }
+        if (action === "close") {
+          if (Object.keys(flags).length) {
+            console.error("seat close takes only the seat name");
+            return 2;
+          }
+          out(await client.closeSeat(parent, name));
+          return 0;
+        }
+        const ttl = parseDuration(String(flags.ttl ?? "4h"));
+        const peers = typeof flags.peers === "string" ? flags.peers.split(",") : [];
+        if (!ttl || flags.peers === true) {
+          console.error("seat open takes --ttl 4h and --peers name,other");
+          return 2;
+        }
+        const seat = await client.openSeat(parent, name, peers, ttl);
+        out(`CLAUDE_IPC_ALIAS=${seat.alias} CLAUDE_IPC_TOKEN_FILE='${seat.tokenFile.replaceAll("'", "'\\''")}'`);
+        return 0;
+      }
       case "register": {
         const alias = positional[0] ?? String(flags.as ?? "");
         if (!alias) {
@@ -714,6 +744,10 @@ export async function run(
         // never end up sending the same claim without it.
         let contextPtr: ContextPtr | undefined = ownerTerminalStamp(from);
         const proofs = [flags.quote, flags.card, flags["for-owner"]].filter((p) => p !== undefined).length;
+        if (config.seatTokenFile !== undefined && proofs) {
+          console.error("A seat cannot send on behalf of the owner. NOTHING WAS SENT.");
+          return 2;
+        }
         if (proofs > 1) {
           console.error(`--quote, --card and --for-owner are different proofs. Pass one. NOTHING WAS SENT.`);
           return 2;
@@ -1006,7 +1040,7 @@ export async function run(
           railIfPeerMail(box);
           return 0;
         }
-        const alias = positional[0] ?? String(flags.alias ?? "");
+        const alias = positional[0] ?? String(flags.alias ?? (config.seatTokenFile !== undefined ? resolveSelfAlias() ?? "" : ""));
         if (!alias) {
           // No alias named: sweep EVERY alias this session holds. Per-alias reads
           // hid sibling-alias mail (13 msgs sat unread while the holder polled

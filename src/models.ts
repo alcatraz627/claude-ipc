@@ -175,6 +175,7 @@ export interface RegistryEntry {
   // Never heartbeats by design, so pruneOffline exempts it; removal is a
   // deliberate human act, not liveness decay.
   service?: boolean;
+  seat?: { parent: string; parentSessionId: string; peers: string[]; expiresAt: number };
   // The capability secret that proves ownership of this alias. Issued at register
   // time, held by the owner in a 0600 file; required to act as the alias. Never
   // sent over the wire except in the register response to the owner — strip it

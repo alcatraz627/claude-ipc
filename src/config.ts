@@ -30,6 +30,7 @@ export const TOKEN_GRACE_ENDS = Date.UTC(2026, 11, 24) / 1000;
 
 export const config = {
   home,
+  get seatTokenFile() { return process.env.CLAUDE_IPC_TOKEN_FILE; },
   socketPath: process.env.CLAUDE_IPC_SOCKET ?? join(home, "run", "ipc.sock"),
   dbPath: process.env.CLAUDE_IPC_DB ?? join(home, "data", "ipc.sqlite"),
   pidPath: join(home, "run", "broker.pid"),

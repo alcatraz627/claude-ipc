@@ -9,8 +9,8 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { config } from "../config.ts";
 import { type Grant, type OwnerSession, type RegistryEntry } from "../models.ts";
 import { withinProject } from "../projectAddress.ts";
@@ -55,7 +55,7 @@ export class Registry {
     }
     const bindings = new Map<string, string[]>();
     for (const e of this.entries.values()) {
-      if (e.token && !backend.sessionTokens(e.sessionId).length) {
+      if (!e.seat && e.token && !backend.sessionTokens(e.sessionId).length) {
         const candidates = bindings.get(e.sessionId) ?? [];
         if (!candidates.includes(e.token)) candidates.push(e.token);
         bindings.set(e.sessionId, candidates);
@@ -193,6 +193,69 @@ export class Registry {
     return this.ownerSessions.some((o) => o.tokenSha256 === h && (o.expiresAt === null || o.expiresAt > now));
   }
 
+  openSeat(parent: RegistryEntry, name: string, peers: string[], ttlS: number) {
+    const alias = `${parent.alias}/${name}`;
+    const token = `seat-${randomBytes(32).toString("base64url")}`;
+    const sessionId = `seat:${crypto.randomUUID()}`;
+    const now = this.now();
+    const entry: RegistryEntry = {
+      alias, token, sessionId, cwd: parent.cwd, caps: [], pid: null, tty: null,
+      status: "live", lastSeen: now,
+      seat: { parent: parent.alias, parentSessionId: parent.sessionId, peers, expiresAt: now + ttlS },
+    };
+    const previous = this.entries.get(alias);
+    const file = this.seatFile(entry);
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, token, { flag: "wx", mode: 0o600 });
+    try {
+      this.backend.withDeliveryTransaction(() => {
+        if (previous) this.retireSeatMail(alias);
+        this.backend.saveRegistry([...this.entries.values()].filter(e => e.alias !== alias).concat(entry));
+      });
+    } catch (error) {
+      rmSync(file, { force: true });
+      throw error;
+    }
+    this.entries.set(alias, entry);
+    if (previous?.seat) this.discardSeatFile(previous);
+    return { alias, tokenFile: file };
+  }
+
+  closeSeat(alias: string): void {
+    const entry = this.entries.get(alias);
+    if (!entry?.seat) return;
+    this.backend.withDeliveryTransaction(() => {
+      this.retireSeatMail(alias);
+      this.backend.saveRegistry([...this.entries.values()].filter(e => e.alias !== alias));
+    });
+    this.entries.delete(alias);
+    this.discardSeatFile(entry);
+  }
+
+  private seatFile(entry: RegistryEntry): string {
+    return resolve(config.tokensDir, "@seats", entry.seat!.parent, encodeURIComponent(entry.sessionId));
+  }
+
+  private discardSeatFile(entry: RegistryEntry): void {
+    // Revocation is already durable even if the filesystem has become read-only.
+    try { rmSync(this.seatFile(entry), { force: true }); } catch {}
+  }
+
+  private retireSeatMail(alias: string): void {
+    this.backend.pending(alias, { consume: true });
+    for (const awaiting of this.backend.openAwaitings()) {
+      const origin = this.backend.originOf(awaiting.originId);
+      if (origin?.fromAlias === alias || origin?.toAlias === alias) {
+        this.backend.closeAwaiting(awaiting.originId, "cancelled");
+      }
+    }
+  }
+
+  private current(e: RegistryEntry): boolean {
+    return !e.seat || (e.seat.expiresAt > this.now() &&
+      this.entries.get(e.seat.parent)?.sessionId === e.seat.parentSessionId);
+  }
+
   tokenForSession(sessionId: string): string | undefined {
     const tokens = this.backend.sessionTokens(sessionId);
     return tokens.length === 1 ? tokens[0] : undefined;
@@ -200,13 +263,14 @@ export class Registry {
 
   /** The capability token registered for an alias, or null if unknown/legacy. */
   tokenOf(alias: string): string | null {
-    return this.entries.get(alias)?.token ?? null;
+    const e = this.entries.get(alias);
+    return e && this.current(e) ? e.token : null;
   }
 
   get(alias: string): RegistryEntry | null {
     const e = this.entries.get(alias);
     // token is a secret — never hand it back through a read accessor.
-    return e ? { ...e, caps: [...e.caps], status: this.statusOf(e), token: null } : null;
+    return e && this.current(e) ? { ...e, caps: [...e.caps], status: this.statusOf(e), token: null } : null;
   }
 
   heartbeat(alias: string): void {
@@ -312,7 +376,8 @@ export class Registry {
 
   /** Has this alias ever registered? (Distinguishes "known but offline" from "unknown".) */
   has(alias: string): boolean {
-    return this.entries.has(alias);
+    const e = this.entries.get(alias);
+    return !!e && this.current(e);
   }
 
   list(): RegistryEntry[] {
@@ -326,7 +391,7 @@ export class Registry {
       list.push(e.alias);
       bySid.set(e.sessionId, list);
     }
-    return [...this.entries.values()].map((e) => ({
+    return [...this.entries.values()].filter((e) => this.current(e)).map((e) => ({
       ...e,
       caps: [...e.caps],
       status: this.statusOf(e),
@@ -351,6 +416,14 @@ export class Registry {
   pruneOffline(beforeTs: number, opts: { dryRun?: boolean; names?: string[] } = {}): number {
     let removed = 0;
     for (const [alias, e] of this.entries) {
+      if (e.seat) {
+        if (!this.current(e)) {
+          removed++;
+          opts.names?.push(alias);
+          if (!opts.dryRun) this.closeSeat(alias);
+        }
+        continue;
+      }
       // services never heartbeat — looking dead is their normal state, so
       // liveness decay must not eat them (the prune-ate-decision-pages class).
       // The one exit is DELIBERATE: `leave` backdates lastSeen to 0, and a

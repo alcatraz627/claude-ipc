@@ -13,6 +13,8 @@ export const HUB_CONTRACT_VERSION = 1;
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024; // guard against a runaway frame
 
 export type Op =
+  | "seat_open"
+  | "seat_close"
   | "register"
   | "heartbeat"
   | "leave"
