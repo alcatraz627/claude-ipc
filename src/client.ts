@@ -157,6 +157,8 @@ export class Client {
   // An owner session's token, held only in this object's memory (see unlockOwner).
   private readonly registeredTokens = new Map<string, string>();
   private ownerToken: string | undefined;
+  /** Interactive callers can open an owner session before the first operation that needs one. */
+  onOwnerRequired?: () => Promise<void>;
 
   /**
    * @param fallback if set, broker-unreachable sends/checks persist and read
@@ -209,6 +211,7 @@ export class Client {
   // `actingAlias` names the identity this op acts as; its capability token (if we
   // hold one) is attached so the broker can authorize ownership-bearing ops.
   private async call(op: Op, args: Record<string, unknown>, actingAlias?: string, registrationToken?: string): Promise<any> {
+    if (actingAlias === OWNER && !this.ownerToken) await this.onOwnerRequired?.();
     let res: Response;
     const token = registrationToken ?? (actingAlias ? this.tokenFor(actingAlias) : undefined);
     try {

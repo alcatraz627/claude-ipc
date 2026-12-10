@@ -135,7 +135,7 @@ describe("CLI verbs: show / owed / feedback", () => {
     expect(errs.join("\n")).toContain("feedback needs a body");
   });
 
-  for (const verb of ["release", "cancel"]) {
+  for (const verb of ["release", "cancel", "inbox", "count", "reply"]) {
     test(`owner unlock for ${verb}`, async () => {
       const saved = [process.env.CLAUDE_CODE_SESSION_ID, process.env.CLAUDECODE, process.env.CLAUDE_IPC_ALIAS];
       try {
@@ -148,8 +148,11 @@ describe("CLI verbs: show / owed / feedback", () => {
         const peer = uniq("peer");
         await c.register(peer, { sessionId: peer, cwd: "/" });
         const target = verb === "cancel" ? (await c.send({ from: "user", to: peer, kind: "query", body: "Review?" })).msgId : "user";
+        const args = verb === "reply"
+          ? [verb, (await c.send({ from: peer, to: "user", kind: "query", body: "Review?" })).msgId, "Reviewed"]
+          : [verb, target];
         let prompts = 0;
-        expect(await run([verb, target], { socketPath: sock, askPassword: async () => { prompts++; return "owner-pw"; } })).toBe(0);
+        expect(await run(args, { socketPath: sock, askPassword: async () => { prompts++; return "owner-pw"; } })).toBe(0);
         expect(prompts).toBe(1);
       } finally {
         ["CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CLAUDE_IPC_ALIAS"].forEach((key, i) => {

@@ -456,6 +456,8 @@ export function withinOneEdit(a: string, b: string): boolean {
   return true;
 }
 
+class OwnerPromptError extends Error {}
+
 export async function run(argv: string[], opts: { socketPath?: string; askPassword?: () => Promise<string | null> } = {}): Promise<number> {
   const { cmd, positional, flags } = parse(argv);
   const client = new Client(opts.socketPath ?? config.socketPath);
@@ -489,35 +491,21 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
     }
   }
 
-  // The owner's `user` name is for the owner and for the services that relay for them, never
-  // for an agent. Claude Code exports these variables to every shell it runs, so an agent
-  // asking to act as `user` is turned away here, before anything reaches the broker.
-  const actingAs =
-    cmd === "release" || cmd === "register" ? (positional[0] ?? flags.as) :
-    cmd === "cancel" ? resolveSelfAlias() :
-    cmd === "grant" || cmd === "revoke" ? USER_SENTINEL : (flags.from ?? flags.as);
-  if (actingAs === USER_SENTINEL && inAgentShell()) {
-    console.error(
-      `"${USER_SENTINEL}" is the owner, and this shell belongs to an agent. ${cmd === "send" ? "NOTHING WAS SENT" : "Nothing was done"}. ` +
+  client.onOwnerRequired = async () => {
+    if (inAgentShell()) {
+      throw new OwnerPromptError(
+        `"${USER_SENTINEL}" is the owner, and this shell belongs to an agent. ${cmd === "send" ? "NOTHING WAS SENT" : "Nothing was done"}. ` +
         `Act as yourself; to carry the owner's words, send with --for-owner or --quote "<their words>".`,
-    );
-    return 2;
-  }
-  // The owner's own shell still proves it is the owner: the broker checks the login password
-  // and opens a short owner session held only in this process. Nothing is read from disk.
-  if (actingAs === USER_SENTINEL) {
-    const password = await (opts.askPassword ?? askLoginPassword)();
-    if (!password) {
-      console.error(`"${USER_SENTINEL}" is the owner, and acting as the owner takes the macOS login password, typed at a terminal. Nothing was done.`);
-      return 2;
+      );
     }
+    const password = await (opts.askPassword ?? askLoginPassword)();
+    if (!password) throw new OwnerPromptError(`Acting as the owner takes the macOS login password, typed at a terminal. Nothing was done.`);
     try {
       await client.unlockOwner(password, { label: "cli", ttlS: 120 });
     } catch (e) {
-      console.error(e instanceof BrokerError && e.code === "unauthorized" ? "That is not the login password. Nothing was done." : `could not open an owner session: ${String(e)}`);
-      return 2;
+      throw new OwnerPromptError(e instanceof BrokerError && e.code === "unauthorized" ? "That is not the login password. Nothing was done." : `could not open an owner session: ${String(e)}`);
     }
-  }
+  };
 
   try {
     switch (cmd) {
@@ -1033,7 +1021,8 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
               for (const m of withReplyHints({ messages: box.messages ?? [] }, a).messages ?? []) {
                 if (!merged.has(m.id)) merged.set(m.id, m);
               }
-            } catch {
+            } catch (e) {
+              if (e instanceof OwnerPromptError) throw e;
               // an unreadable sibling box is skipped, not fatal — `owed` names it
             }
           }
@@ -1407,7 +1396,8 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
                 `${alias} owes ${m.fromAlias} · ${m.kind} ${m.id} · ${humanAge(m.ts, nowS)} old · reply: claude-ipc reply ${m.id} --from ${alias} "<answer>"\n    ${m.body.slice(0, 100).replace(/\n/g, " ")}`,
               );
             }
-          } catch {
+          } catch (e) {
+            if (e instanceof OwnerPromptError) throw e;
             // an alias whose mailbox we can't read is not silently skipped
             owedLines.push(`${alias}: (mailbox unreadable)`);
           }
@@ -1420,7 +1410,8 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
               `this project owes ${m.fromAlias} · ${m.kind} ${m.id} · ${humanAge(m.ts, nowS)} old · first to reply settles it`,
             );
           }
-        } catch {
+        } catch (e) {
+          if (e instanceof OwnerPromptError) throw e;
           // not a member here / broker degraded — alias boxes above still answered
         }
         out(owedLines.length ? owedLines.join("\n") : `nothing owed — all asks to ${mine.join(", ")} are settled`);
@@ -1625,6 +1616,7 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
           return 2;
         }
         const { runDashboard } = await import("./tui/app.tsx");
+        client.onOwnerRequired = undefined; // the dashboard has its own password screen
         await runDashboard(client);
         return 0;
       }
@@ -1645,6 +1637,10 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
         return cmd === "help" ? 0 : 2;
     }
   } catch (e) {
+    if (e instanceof OwnerPromptError) {
+      console.error(e.message);
+      return 2;
+    }
     console.error(`error: ${e instanceof Error ? e.message : String(e)}`);
     // not_registered gets its own exit code so watchers (ipc-await.sh) can tell
     // "your alias is gone, re-register" from a transient broker outage — an
