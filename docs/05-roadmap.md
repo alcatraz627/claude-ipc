@@ -1,8 +1,6 @@
 # 05 · Roadmap
 
-> The build plan: phases with goals and testing criteria, the review/test cadence,
-> and the git + dogfood checkpoints. Derived from `04-technical-implementation.md`.
-> This is the living execution doc — it is updated at every review gate.
+> This is the original build plan and its review record. For the current hooks, trust checks and commands, see the [behavior guide](02-behavior.md), [security and operations](06-security-and-ops.md) and [command table](../README.md#commands).
 
 ---
 

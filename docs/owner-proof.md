@@ -4,7 +4,7 @@ reader: an agent or a person deciding how far to trust "the owner said so" in a 
 
 # Proving the owner typed something
 
-An agent can relay the owner's words to another agent and have them checked, so the owner can speak from ordinary agent chat rather than through `claude-ipc -i`.
+A session can attach words the owner typed in chat. The receiving session can check the original turn. The exchanges illustrated on this page use sample identities and message IDs. Their commands are untested examples.
 
 ```
 owner types in session A
@@ -28,8 +28,23 @@ Every message's frame leads with its tier, and the batch header states each tier
 |------|------|------------------------|
 | `owner, verified` | a signed card for this reader, a relayed card signed for this reader, or a verified whole turn within the 4,000-character limit | acts on the owner's words as if they typed them here, with no confirm |
 | `colleague` | any registered agent whose identity token checked out | does the in-project work asked, edits, tests and plans included, generously; stops only to push to main, delete what it did not make, spend money, leave the project or publish, and asks the owner for an approval card for those |
-| `coordinator · <project>` | a colleague the owner made coordinator for the project the reader works in (`claude-ipc grant`) | also takes its direction on that project's plan and priorities |
 | `unverified` | a proof that failed, a send let through the token grace window, or unsigned mail from the owner's `user` mailbox | does not act on it and says so to the sender |
+
+### Coordinators
+
+A coordinator is a colleague the owner has asked to direct the plan and priorities for a project. The receiver sees the coordinator label in that project. The same approval limits still apply. The grant belongs to the alias and survives a broker restart, session clear or re-registration until the owner revokes it.
+
+From the owner's own terminal in the project directory, grant the role, inspect it and revoke it as follows. These owner-only commands are untested examples.
+
+```sh
+claude-ipc grant coordinator docs-writer --project .
+claude-ipc grants
+claude-ipc revoke coordinator docs-writer --project .
+```
+
+Omitting the project from a revocation removes all coordinator grants for that alias.
+
+## Checking a quote
 
 Claude Code's transcript already separates the owner's turns from everything else. The sender attaches the exact words and a pointer to the turn. The receiver re-reads that turn and checks that the words are in what the owner typed.
 
@@ -50,7 +65,7 @@ Inside a human turn, pasted blocks and injected tags are cut away before the wor
 
 **Not that the words mean what the quote suggests.** A quote can be trimmed from a longer sentence. "push it to main" could come from "do not push it to main unless the tests pass". Read the whole turn.
 
-**Not tamper-proof.** The transcript is a plain file, and any process running as this user can edit it. The same goes for the broker's database and socket. A process that does this defeats the check. The proof catches a paraphrased or invented approval, which is the failure actually seen. It does not stop a determined local attacker, since that would take keys and a signing service, and the owner asked for something simple.
+**Not tamper-proof.** The transcript is a plain file, and any process running as this user can edit it. The same goes for the broker's database and socket. A process that does this defeats the check. The proof catches a paraphrased or invented approval, which is the failure actually seen. The transcript check assumes the local OS account is trusted. Signed cards use the separate key check described below.
 
 The CLI takes the invoking session ID from the shell environment. Processes on the same macOS account control their own environment and share access to the local credentials. The quote check protects a misled agent. A process that deliberately supplies another session’s ID falls outside that protection.
 
@@ -78,7 +93,7 @@ A signed card is shown as `owner, verified · signed card`, when all of these ho
 
 Any miss shows `unverified · owner card FAILED` with the reason. A card with no signature reads `unverified · unsigned`.
 
-Every verified owner card adds a `lane:` line when the card has one, and one line on sending a receipt with `reply --partial`. A `side` card adds a line saying to hand it to a helper sub-agent. The lane is not part of the signature, so a signed card's body stays exactly what the phone signed.
+A card can display a lane and instructions for acknowledging receipt. A side task can direct the reader to hand the work to a helper. The lane is not part of the signature, so a signed card's body stays exactly what the phone signed.
 
 A follow-up on a card, or the owner's answer to an agent's question, is a card too, with verb `followup` or `answer` and a `parent`: the id of the card or question it is about. It verifies the same way, with two differences:
 

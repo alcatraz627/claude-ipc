@@ -53,7 +53,9 @@ claude-ipc/
     hooks/
       userPromptSubmit.ts       # inject pending (turn-boundary rung) — compiled
       sessionStart.ts           # register + drain offline queue (resume rung)
-      stop.ts                   # heartbeat/idle; leave on teardown
+      postToolUse.ts            # deliver mail during a turn
+      stop.ts                   # heartbeat and mail reminders
+      sessionEnd.ts             # report departure
   hooks/                        # bash shims registered in host settings.json
     ups.sh  session-start.sh  stop.sh   # each exec's the compiled hook binary
   launchd/
@@ -247,32 +249,14 @@ hook_event_name, source }`) and prints injection JSON on stdout, exit 0:
 ```json
 {"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"⟨IPC · …⟩"}}
 ```
-- `userPromptSubmit.ts` — `client.check(sessionId)`; format `⟨IPC · …⟩`
-  reminders, inject; broker marks them `deliveredVia="hook"` (idempotent — never
-  re-inject a hook-delivered message).
-- `sessionStart.ts` — register/re-register the alias; drain the offline queue in
-  order; inject backlog. (`source` ∈ startup|resume|clear|compact.)
-- `stop.ts` — heartbeat/idle; on teardown emit `control:leave`.
-- Hooks **must be fast** (compiled binary → low-single-digit-ms start) and
-  **never** emit `decision:block`. Alias: `CLAUDE_IPC_ALIAS` env wins; else the
-  cwd basename; collisions reported by the broker on register.
+UserPromptSubmit and PostToolUse request personal and project deliveries. PostToolUse skips the SQLite fallback if the broker is down. SessionStart registers the alias and drains waiting mail. Stop can return a block for an ask, wake notice or backlog reminder. SessionEnd reports departure.
 
 `settings.json` registration is done during the install phase, appending IPC
 hook entries alongside existing guardrail hooks (additive).
 
 ## 8. CLI (`cli.ts`, bin `claude-ipc`, compiled to `dist/claude-ipc`)
 
-```
-claude-ipc send --to <alias> --kind <inform|query|request> [--ttl N] "<body>"
-claude-ipc inbox [<alias>] [--consume]
-claude-ipc peers
-claude-ipc log [--peer <a>] [--since <t>] [--conversation <id>]
-claude-ipc accept <msg-id> | decline <msg-id> [--reason ...]
-claude-ipc tail                     # live monitor (flow + liveness)
-claude-ipc daemon status|start|stop
-```
-All verbs are Unix-socket clients; `daemon` manages the launchd service / a
-foreground run. Help text follows the gcc CLI-help convention.
+The [command table](../README.md#commands) lists the public verbs. The built CLI renders its help pages from `src/help.ts`. Each page gives the argument order, flags and examples for that command.
 
 ## 9. Broker runtime (`broker/server.ts`)
 
@@ -299,14 +283,14 @@ foreground run. Help text follows the gcc CLI-help convention.
   queued messages at its next turn — it does not need to "resume".
 - Ladder-rung selection is **inlined at the callers**, not a separate
   `dispatch`/`channelAdapter` module: hooks call the `deliver` op directly
-  (`userPromptSubmit` = turn-boundary, `sessionStart` = resume), `ipc_check` is
+  (`postToolUse` after a tool call, `userPromptSubmit` at a prompt, `sessionStart` on resume), `ipc_check` is
   the on-demand pull, and the broker→TTY badge is the idle signal. A
   `--channels` push rung would slot in here when the host gains the feature.
 
 ## 10. Launchd & lifecycle
 
 `launchd/com.alcatraz.claude-ipc.plist`: `RunAtLoad`, `KeepAlive=true`,
-`ProgramArguments=["<dist>/claude-ipc-broker"]` (compiled binary → no runtime
+`ProgramArguments=["<dist>/claude-ipc", "serve"]` (compiled binary → no runtime
 drift; `bun run src/broker/server.ts` for dev), stdout/err →
 `${CLAUDE_IPC_HOME}/logs/`. The TTL **sweeper runs inside the daemon** (interval
 task), so there is no separate scheduled cron — the cron-calendar-companion rule

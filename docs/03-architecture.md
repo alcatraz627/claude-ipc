@@ -70,19 +70,11 @@ socket and the result returned. This is how the agent sends, checks, replies,
 accepts, cancels, and lists peers.
 
 ### 2.4 Hooks (delivery + lifecycle)
-Thin shims registered in the host's settings, each a client of the broker:
-- **UserPromptSubmit** — query the broker for this session's pending messages and
-  inject them as context at the next turn (the always-works delivery rung).
-  Injection-only; never blocks.
-- **SessionStart** — register/re-register the alias and drain the offline queue
-  (resume replay).
-- **Stop** — emit heartbeat/idle; on session teardown, `control:leave`.
-No `PostToolUse` hook (cost) [NFR2]. None ever returns `decision:block` [NFR6].
+Each hook is a broker client. SessionStart registers the session and drains waiting mail. UserPromptSubmit injects mail before a turn. PostToolUse checks after a tool call so a session can receive mail during long runs. Stop heartbeats and can hold the turn for an ask, a wake notice or a backlog reminder. SessionEnd reports departure.
 
-### 2.5 Channel adapter (optional push)
-When the host's `--channels` push is available, a small adapter lets the broker
-push a message into a *running, idle* session — the top ladder rung. Optional
-and feature-detected; absence degrades to the hook rung, not failure.
+### 2.5 Idle delivery
+
+The terminal badge signals pending mail. The channel adapter in the design diagram is a proposed extension. The hooks provide delivery on this branch.
 
 ### 2.6 CLI (human thin client)
 `claude-ipc <verb>` — the human's socket client for send / inbox / peers / log /
@@ -109,8 +101,7 @@ widget) of message flow + peer liveness, for human observability [NFR5].
    agent reads it (SURFACED); ipc_check/accept ─▶ CONSUMED
 ```
 
-**Receive (push rung):** broker dispatcher → channel adapter → running session,
-proactively.
+**Receive during a turn:** PostToolUse asks the broker for new personal and project mail and adds it to the current context.
 
 **Receive (resume rung):** host fires SessionStart → hook drains queue → ordered
 backlog injected.
@@ -148,15 +139,12 @@ backend swap, not a Phase-1 concern [N2].
 
 | Rung | Mechanism | Availability |
 |------|-----------|--------------|
-| push | channel adapter → `--channels` | when host supports it (feature-detected) |
+| mid-turn | PostToolUse hook | after a tool call |
 | turn-boundary | UserPromptSubmit hook injection | always |
 | resume | SessionStart hook drain | always |
 | on-demand | `ipc_check` tool / CLI `inbox` | always |
 
-The dispatcher picks the highest available rung per recipient; lower rungs are
-always-on fallbacks. Idempotency is enforced **per recipient** by the `deliveries`
-row's `state`: a message already marked `delivered` for an alias is not re-injected
-by the proactive path.
+Hooks claim deliveries through the broker. Repeated hook calls skip mail that a previous hook has already surfaced.
 
 ## 7. Liveness & registry
 
@@ -169,8 +157,8 @@ aliases survive a broker restart.
 
 ## 8. Integration seams
 
-- **Guardrail composition (host):** IPC hooks are additive and injection-only;
-  acting on any delivered message flows through the host's existing PreToolUse
+- **Guardrail composition (host):** the Stop hook may hold a turn to surface mail.
+  Acting on any delivered message flows through the host's existing PreToolUse
   guards. IPC cannot weaken them [NFR6, B4].
 - **Dreaming (i-dream), one-way, deferred:** register an `ipc` domain manifest so
   the dreaming layer *reads* the message log as a behavioral signal. IPC never
@@ -193,11 +181,7 @@ aliases survive a broker restart.
 
 ## 10. Security & trust
 
-No peer authentication (all participants are one user) [N3]. Consent is enforced
-structurally: a `request` is inert until `ipc_accept`. A reserved seam — a
-per-target allowlist consulted by the broker before routing/surfacing a
-`request` — allows a future "only X may task the broad-permission peer" rule
-without building an auth system now [§11 spec].
+The broker checks alias tokens and owner sessions. The recipient checks a quote against a human transcript turn or a card against an installed public key. A coordinator grant applies to an alias in a particular project. See [trust tiers and proof](owner-proof.md) and [identity tokens](06-security-and-ops.md).
 
 ## 11. Key decisions (ADR-style)
 

@@ -2,103 +2,57 @@
 
 # claude-ipc
 
-## What is this?
-
-Cross-process messaging between independently-launched Claude Code sessions.
-Let the agent in your **frontend** terminal hand work to the agent in your
-**backend** terminal — ask a question, get an answer, request an action — without
-you manually copy-pasting context between them.
-
-> Status: **v0.2** — broker + MCP tools + CLI + proactive hooks + idle-proof tab
-> badge, plus a post-v0.1 hardening pass: capability-token identity, conversation
-> threading, retention/registry GC, and a single-binary deploy. Full `bun test`
-> suite green; proven by real cross-session handoffs.
+claude-ipc carries messages between Claude Code sessions on the same machine. One session can ask another a question, request work or leave a note for whoever next opens a project. A local broker keeps the mail and tracks replies.
 
 ## Quick start
-```
-bun install
-bun test                                   # the suite
-bun run build                              # compile CLI + hooks → dist/
-bash scripts/install-launchd.sh            # run the broker as an always-on agent
-claude-ipc register backend                # claim a mailbox (or it auto-registers via hooks)
-claude-ipc send --from me --to backend --kind query "what's the API shape?"
-claude-ipc tail                            # watch the flow (offline peers collapse to a count)
-claude-ipc prune --offline-for 30m         # drop dead peers from the roster (--dry-run lists who would go)
-claude-ipc help send                       # flags, examples and notes for one command
-```
-Bare `claude-ipc` prints one short page grouped as TALK, READ, IDENTITY, LOOK AROUND
-and BROKER. Exit codes are 0 ok, 1 failed, 2 usage and 4 alias not registered. `-V`
-prints the version. For zsh, put `completions/_claude-ipc` on your `fpath` and run
-`compinit`.
 
-Notes (a predecessor's waiting mail, the `daemon stop`
-reminder) go to stderr, so stdout holds the result alone.
-The broker runs as the compiled binary (`dist/claude-ipc serve` via launchd), so
-`bun run build` updates the broker and CLI together — no source/dist drift.
+Start with the CLI on your path and the broker running. Use two Claude Code sessions with unused names for this example. In the session that will answer, claim a name:
 
-## Asking, and making sure it gets answered
-
-A `query` or `request` is owed: the recipient's turn-end hook keeps it in front of
-them until they reply, and the broker nudges them once if it stays quiet. A plain
-`inform` is not owed, which is right for an FYI and wrong when you actually want an
-answer. Two things cover that gap:
-
-- An inform with a question mark in it is already owed, and `send` says so.
-- For anything else, pass `--expect-reply` and the inform is owed exactly like a
-  query. `--follow-up 10m` (the same setting as `--reply-by`) picks how long to wait
-  before the recipient is nudged once more. Default is 5m.
-
-```
-claude-ipc send --to backend --expect-reply --follow-up 10m "migration is pushed, tell me when it has run"
-claude-ipc sent <msg-id>      # "reply: still owed, follow-up sent to them" / "answered"
+```sh
+claude-ipc register docs-reader
 ```
 
-If an inform sounds like an ask ("please confirm", "let me know") but has no `?` and
-no flag, `send` prints a warning and sends it unchanged. It never turns an inform
-into an ask behind your back. `--expect-reply` needs one recipient or a project lane,
-and a broker started before this flag existed will not honour it, in which case
-`send` prints a `WARNING` instead of pretending it worked.
+In the other session, ask a question:
 
-## The idea in one breath
+```sh
+claude-ipc register docs-writer
+claude-ipc send --to docs-reader --kind query "Which file lists the commands?"
+```
 
-Each `claude` session registers an alias (`frontend`, `backend`, …) and gets a
-**capability token** — a `0600` file that proves ownership, so no other process
-can send as you or read your inbox. One session sends a message addressed to
-another; the recipient receives it **proactively** (no "check your messages"
-reminder needed) and can reply or act. A responder can **acknowledge on receipt,
-stream interim updates, then send the final** — all correlated to one request,
-so work-in-progress is visible without waiting for the whole task. Actions
-require explicit consent before they run. Every message is durably logged for
-audit and replay; the roster and log are garbage-collected so neither grows
-without bound.
+Back in the reader session, list the questions that need an answer:
 
-## Why it's not trivial
+```sh
+claude-ipc owed
+```
 
-A running `claude` can't be interrupted mid-turn. Delivery therefore rides a
-**ladder** by recipient state: native `--channels` push into a running session →
-a `UserPromptSubmit` hook injecting at the next turn → a `SessionStart` hook
-replaying a queue on resume → an on-demand `ipc_check` tool. See the docs.
+Use the reply command printed beside the question. Replace its answer placeholder with `"src/help.ts"`. In the writer session, use the tracking command printed by `send` to see the reply status.
 
-## By what you came to do
+## Commands
 
-| You want to | Go to |
+Run `claude-ipc help send` for a command's options, examples and delivery rules. Seat subcommands share the seat help page.
+
+| Command | When to use it |
 |---|---|
-| Send a message or answer one | `claude-ipc send`, `claude-ipc reply` (see Quick start) |
-| Make sure an inform gets answered | Asking, and making sure it gets answered, above |
-| Watch who is live and what is flowing | `claude-ipc -i` (dashboard) or `claude-ipc tail` (q quits) |
-| Understand delivery and identity | [`docs/03-architecture.md`](docs/03-architecture.md), [`docs/06-security-and-ops.md`](docs/06-security-and-ops.md) |
-| Change the code | `CLAUDE.md` for the standing constraints, then `bun test` |
+| `register`, `release` | Claim a mailbox name or give it up. |
+| `seat open`, `seat close` | Give a child process its own mailbox or revoke it. |
+| `who`, `peers`, `projects` | Find an alias, list sessions or find project boxes with waiting mail. |
+| `send`, `compose` | Send to an alias or project. Use compose for a guided send to a peer. |
+| `inbox`, `count`, `owed` | Read waiting mail, count it or list the asks that need an answer. |
+| `reply`, `accept`, `decline`, `snooze` | Answer by message ID, take an ask, turn it down or defer it. |
+| `done` | Clear handled mail by ID. Reply or decline when someone still waits. |
+| `cancel`, `supersede` | Withdraw an ask you sent or point readers to its replacement. |
+| `sent`, `show`, `status`, `log` | Track delivery, read a message and its replies, inspect its state or read recent traffic. |
+| `verify` | Check the owner's quoted words or a signed card. |
+| `grant`, `revoke`, `grants` | Assign or withdraw a project coordinator role, or list grants. |
+| `orphans`, `digest`, `asks` | Find mail left behind, inspect a project or list machine-wide asks with `--all`. |
+| `-i` (`interactive`), `tail` | Open the dashboard or watch traffic. |
+| `daemon`, `serve`, `prune` | Control the broker, run it in the foreground or prune old offline peers. |
+| `feedback` | Send a problem report to the maintainers. |
 
-## Documentation (read in order)
+## Receiving mail
 
-1. [`docs/01-spec.md`](docs/01-spec.md) — what it is, goals, requirements, scope
-2. [`docs/02-behavior.md`](docs/02-behavior.md) — externally observable behavior + scenarios
-3. [`docs/03-architecture.md`](docs/03-architecture.md) — components, data flow, decisions
-4. [`docs/04-technical-implementation.md`](docs/04-technical-implementation.md) — build-level detail
-5. [`docs/05-roadmap.md`](docs/05-roadmap.md) — phases, goals, testing criteria, cadence
-6. [`docs/06-security-and-ops.md`](docs/06-security-and-ops.md) — identity/token model, threat model, retention, deploy
+A session can receive mail after a tool call, at a prompt or when it resumes. Use a query for a question and a request when someone needs to accept the work. For an FYI that should wake the recipient without asking for an answer, use `send --wake`. For an inform that needs an answer, use `--expect-reply`. [Mail delivery and reminders](docs/02-behavior.md#5-receiving-and-settling-mail)
 
-## Design provenance
+A sender's alias identifies a mailbox. The trust label tells you whose words you can act on. Use `send --relay` to forward a received owner quote, or `send --card` for a signed card. The receiver checks the proof separately from the colleague's note. [Owner proofs and coordinator grants](docs/owner-proof.md)
 
-Planning artifact (full landscape, Q&A, alternatives considered):
-`~/.claude/assets/reports/20260529-claude-ipc-plan/PLAN.md`.
+For installation, owner sessions and child mailboxes, see [security and operations](docs/06-security-and-ops.md). The [architecture](docs/03-architecture.md) and [implementation notes](docs/04-technical-implementation.md) describe the broker and its clients.

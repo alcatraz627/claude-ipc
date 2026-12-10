@@ -61,10 +61,7 @@ spawn a correlated `response` chain.
        RESPONDED (terminal)
 ```
 
-- `DELIVERED` means a delivery mechanism placed it in front of the recipient;
-  `SURFACED` means the recipient's context actually showed it; `CONSUMED` means
-  the recipient checked/accepted it. Delivery is **not** consumption — a message
-  surfaced by a hook stays actionable until explicitly checked/accepted. [FR3, FR4]
+A surfaced message has reached the recipient's context. The broker cannot tell whether a person read it. An open ask can still need a reply after the hook shows it.
 
 ## 3. Registration & liveness
 
@@ -72,13 +69,8 @@ spawn a correlated `response` chain.
   explicit tool/CLI call) with optional capability tags and its cwd. [FR1]
 - A peer emits liveness periodically; a peer whose liveness is stale beyond a
   threshold is reported `idle`, and beyond a longer threshold `offline`. [FR9]
-- `peers` / `ipc_list` returns each live peer's alias, cwd, last-seen, and
-  status. Re-registering the same alias from a new session rebinds it (last
-  writer wins); the alias's pending queue is **alias-keyed, not session-keyed**,
-  so it transfers to the new session, and the displaced session is reported as
-  replaced. Aliases default from the cwd basename, so sibling worktrees with the
-  same dir name would collide — set `CLAUDE_IPC_ALIAS` to disambiguate; the broker
-  reports a collision on register. [FR9] (review #3)
+- The roster reports aliases, directories and heartbeat state. A session reads its personal mail across the aliases it holds. Registration checks name ownership before rebinding an alias.
+
 - On clean exit a peer emits `control:leave`; on unclean exit, liveness staleness
   is the fallback signal. [FR1]
 
@@ -97,23 +89,23 @@ spawn a correlated `response` chain.
 - Every send returns a message id and lands in the durable log before the call
   reports success. [G6, NFR3]
 
-## 5. Receive behavior (the ladder)
+## 5. Receiving and settling mail
 
-The recipient surfaces pending messages at the earliest opportunity for its
-state, per the spec's delivery ladder [§10, FR3]:
+PostToolUse checks the session and project mailboxes after a tool call. New mail appears in the current turn, once per message. An empty check adds no context. If the broker is down, this hook skips delivery. UserPromptSubmit and SessionStart can pick up waiting mail at the next prompt or on resume.
 
-- **Running with a push channel** (requires `--channels`, NOT in the installed
-  host today — see 00): messages *would* surface proactively while the session is
-  idle. A future upgrade, not a current guarantee.
-- **Running without a push channel** (the current default): messages surface at
-  the next turn boundary — the next time the recipient takes a turn. Unprompted
-  (no check-command needed) but not real-time during genuine idle. (review #5/#6)
-- **Offline:** messages are held and surface on next start/resume (§8).
-- **On demand:** the recipient (or human) can pull pending messages at any time.
+Use `inbox` to peek. After a hook shows an ordinary personal inform that needs no answer, it marks the notice handled. Notes from the owner's mailbox stay for explicit handling. Use `claude-ipc done` with one or more message IDs to clear handled mail. Its result lists the IDs it ended and a reason for each one it kept. Reply or decline if the sender is waiting. Shared project asks need a reply or consent. A project member can mark a shared FYI handled for the project.
 
-Surfacing is **idempotent**: a given message is injected into context at most
-once by the proactive/turn-boundary path; pulling on demand may re-show it until
-it is consumed. [FR3, FR4, NFR2]
+A query or request from a session normally needs an answer. A question in the prose of an inform can also appear in `owed`. Use `--expect-reply` to ask for an answer regardless of wording. The default follow-up is five minutes. Ten minutes after that, the sender hears if there is still no answer. Set the first interval with `--reply-by` or its alias `--follow-up`. A partial reply reports progress and leaves the ask open.
+
+Use a wake inform when the recipient should pick up work but nobody needs to reply. For example, from the writer session in the README:
+
+```sh
+claude-ipc send --to docs-reader --wake "The review can start."
+```
+
+A wake can target one alias or one project. It carries no reply deadline or chase. The Stop hook can hold the turn once to show the notice. Delivery still needs a running hook or a session that resumes. The CLI rejects a wake combined with `--expect-reply` or a query or request.
+
+When no fresh ask holds the turn, Stop checks the personal backlog. More than ten unread messages, or one older than three hours, triggers a reminder once per session. It names the busiest senders and leaves the mail in place. Shared project mail does not count toward this reminder.
 
 ## 6. Consent behavior (request → action)
 
@@ -192,19 +184,7 @@ it is consumed. [FR3, FR4, NFR2]
 
 ## 11. What the human sees (CLI & monitor) [FR12, NFR5]
 
-- A `claude-ipc` CLI offers, independent of any session:
-  - `send --to <alias> --kind <k> "<body>"` — inject a message (e.g. as the human)
-  - `inbox [<alias>]` — pending messages for an alias
-  - `peers` — live peers + status
-  - `log [--peer <a>] [--since <t>]` — message history
-  - `accept <msg-id>` / `decline <msg-id>` — approve/refuse a pending action. A
-    human `accept` marks broker state ACCEPTED and surfaces an "approved, proceed"
-    note back to the target *agent*, which still performs the work — the CLI does
-    not execute the action itself (review #15)
-  - `tail` — live message-flow monitor
-  - `daemon status|start|stop` — broker control
-- The monitor shows message flow and peer liveness at a glance, so the human can
-  observe handoffs without reading each session.
+The [command table](../README.md#commands) lists the CLI verbs. The dashboard shows the roster and mail. Use the traffic monitor to watch deliveries and replies.
 
 ## 12. What a Claude session sees
 

@@ -151,9 +151,7 @@ streaming/chunked payloads, a distinct `capability` kind (capabilities ride the
 
 - **NFR1 — Proactivity without nagging.** Receipt must not depend on the user
   telling the agent to check.
-- **NFR2 — Low overhead.** Per-turn cost on the host session is bounded and
-  small (target: a single indexed lookup, low tens of milliseconds); no
-  per-tool-call hooks.
+- **NFR2. Low overhead.** Prompt and post-tool checks should be cheap. An empty mailbox adds no context to the turn.
 - **NFR3 — Durability.** No acknowledged message is lost across broker restarts.
 - **NFR4 — Graceful degradation.** With the broker unavailable, sends still
   persist and receipts still occur at the next turn; only proactive push and
@@ -177,7 +175,8 @@ host (Claude Code), not a design choice, and it bounds every behavior:
 | Recipient state | Reachable | Earliest opportunity |
 |-----------------|-----------|----------------------|
 | running, push channel available | yes, proactively while idle | immediately |
-| running, no push channel | yes | its next turn boundary |
+| running, using tools | yes | after the next tool call (PostToolUse) |
+| waiting for a prompt | yes | when the next prompt is submitted |
 | exited / closed | yes (queued) | next start/resume |
 | any | yes | on-demand pull |
 
@@ -185,41 +184,13 @@ The system must function on the always-available rungs (turn-boundary injection,
 resume replay, on-demand pull) and treat proactive push as an enhancement, not a
 prerequisite.
 
-**Honest scope of "proactive" without push (review #5/#6).** `--channels` is NOT
-present in the installed host (00-host-facts). On the always-available rungs, a
-message reaches a *running* recipient at its **next turn boundary** — i.e. the
-next time that session takes a turn — not during genuine idle while no turn is
-happening. This still satisfies NFR1 (no *check-command* is needed; any turn
-surfaces pending messages), and fits the target use case where parallel sessions
-are each actively worked. But true "push into an idle session while the human is
-away" requires `--channels` and is therefore a future capability, not a current
-guarantee. SC1/G2 are scoped accordingly: "unprompted" means *without a
-check-command*, surfaced at the recipient's next turn.
+The hooks deliver mail when the host runs them. A badge can signal waiting mail while a terminal is idle. At turn end the Stop hook can surface a wake notice or remind the recipient about an ask. See [receiving mail](02-behavior.md#5-receiving-and-settling-mail).
 
-## 11. Trust & consent model
+## 11. Trust and consent
 
-All participants are the same user, so the system does **not** authenticate
-peers (N3).
+The broker authenticates a registered alias with its identity token. Owner operations require a separate owner session. A receiver uses the message's trust label and any attached proof to decide whose directions it can follow. A project coordinator can direct colleagues working in that project. [Identity and owner sessions](06-security-and-ops.md) and [receiver trust tiers](owner-proof.md)
 
-**Consent is convention + framing + host guards — not a capability gate (review
-#11).** Be honest about what can and cannot be enforced: a delivered `request`'s
-body is *already live text in the recipient's context* — there is no way to
-"un-inject" it. `ipc_accept` only flips broker bookkeeping (`Delivery → accepted`);
-it unlocks no capability. So "inert until accepted" protects the IPC *machinery*
-(the broker won't mark a request handled, the sender won't see a result), and the
-recipient agent is *instructed* by the proposal framing not to act without
-accepting — but the real, load-bearing backstop is that **any action the recipient
-takes still passes through the host's own PreToolUse guardrails** (NFR6/B4),
-exactly as if the recipient had decided it alone. Treat an incoming `request` as
-untrusted text, same as any other prompt content.
-
-**Allowlist is a guardrail, not a security boundary (review #12).** A reserved
-seam — a per-target allowlist consulted before routing/surfacing a `request`
-(e.g. only certain peers may target a broad-permission session) — guards against
-*accidental or confused* targeting. Under the no-auth, all-trusted model it is
-**not** a defense against a malicious peer (any process reaching the socket could
-self-register as an allowed alias). Documented as such; a real sender-identity
-check is deferred with N3.
+A request reaches the recipient as text. Accepting it records consent with the broker. The recipient performs the work under the host's usual tool permissions. A recipient allowlist can further limit which senders may reach it.
 
 ## 12. Success criteria
 
