@@ -135,6 +135,31 @@ describe("CLI verbs: show / owed / feedback", () => {
     expect(errs.join("\n")).toContain("feedback needs a body");
   });
 
+  for (const verb of ["release", "cancel"]) {
+    test(`owner unlock for ${verb}`, async () => {
+      const saved = [process.env.CLAUDE_CODE_SESSION_ID, process.env.CLAUDECODE, process.env.CLAUDE_IPC_ALIAS];
+      try {
+        delete process.env.CLAUDE_CODE_SESSION_ID;
+        delete process.env.CLAUDECODE;
+        process.env.CLAUDE_IPC_ALIAS = "user";
+        const c = new Client(sock);
+        await c.unlockOwner("owner-pw");
+        await c.register("user", { sessionId: "svc:user", cwd: "/", service: true });
+        const peer = uniq("peer");
+        await c.register(peer, { sessionId: peer, cwd: "/" });
+        const target = verb === "cancel" ? (await c.send({ from: "user", to: peer, kind: "query", body: "Review?" })).msgId : "user";
+        let prompts = 0;
+        expect(await run([verb, target], { socketPath: sock, askPassword: async () => { prompts++; return "owner-pw"; } })).toBe(0);
+        expect(prompts).toBe(1);
+      } finally {
+        ["CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CLAUDE_IPC_ALIAS"].forEach((key, i) => {
+          if (saved[i] === undefined) delete process.env[key];
+          else process.env[key] = saved[i];
+        });
+      }
+    });
+  }
+
   test("grant, grants and revoke run from the owner's shell and are refused in an agent's", async () => {
     const owner = { socketPath: sock, askPassword: async () => "owner-pw" };
     const saved = { id: process.env.CLAUDE_CODE_SESSION_ID, cc: process.env.CLAUDECODE };

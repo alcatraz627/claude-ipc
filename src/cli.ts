@@ -493,7 +493,9 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
   // for an agent. Claude Code exports these variables to every shell it runs, so an agent
   // asking to act as `user` is turned away here, before anything reaches the broker.
   const actingAs =
-    cmd === "register" ? (positional[0] ?? flags.as) : cmd === "grant" || cmd === "revoke" ? USER_SENTINEL : (flags.from ?? flags.as);
+    cmd === "release" || cmd === "register" ? (positional[0] ?? flags.as) :
+    cmd === "cancel" ? resolveSelfAlias() :
+    cmd === "grant" || cmd === "revoke" ? USER_SENTINEL : (flags.from ?? flags.as);
   if (actingAs === USER_SENTINEL && inAgentShell()) {
     console.error(
       `"${USER_SENTINEL}" is the owner, and this shell belongs to an agent. ${cmd === "send" ? "NOTHING WAS SENT" : "Nothing was done"}. ` +
