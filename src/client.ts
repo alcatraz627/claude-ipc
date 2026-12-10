@@ -192,6 +192,7 @@ export class Client {
    * written to the shared tokens folder. A wrong password throws `unauthorized`.
    */
   async unlockOwner(password: string, opts: { label?: string; keep?: boolean; ttlS?: number } = {}): Promise<string> {
+    if (config.seatTokenFile !== undefined) throw new BrokerError("unauthorized", "a seat cannot unlock an owner session");
     this.forgetOwnerToken();
     const args = { password, label: opts.label, keep: opts.keep === true, ...(opts.ttlS ? { ttlS: opts.ttlS } : {}) };
     const res = await request(this.socketPath, { v: PROTOCOL_VERSION, op: "unlock", args }, 15_000);
@@ -220,13 +221,20 @@ export class Client {
   // `actingAlias` names the identity this op acts as; its capability token (if we
   // hold one) is attached so the broker can authorize ownership-bearing ops.
   private async call(op: Op, args: Record<string, unknown>, actingAlias?: string, registrationToken?: string): Promise<any> {
-    if (actingAlias === OWNER && !this.ownerToken) await this.onOwnerRequired?.();
+    const seatFile = config.seatTokenFile;
+    if (seatFile !== undefined && op !== "send" && op !== "check") {
+      throw new BrokerError("unauthorized", "a seat can only send or read its inbox");
+    }
+    if (seatFile === undefined && actingAlias === OWNER && !this.ownerToken) await this.onOwnerRequired?.();
     let res: Response;
-    const token = registrationToken ?? (actingAlias ? this.tokenFor(actingAlias) : undefined);
+    const token = seatFile !== undefined
+      ? readFileSync(seatFile, "utf8").trim()
+      : registrationToken ?? (actingAlias ? this.tokenFor(actingAlias) : undefined);
+    if (seatFile !== undefined && !token?.startsWith("seat-")) throw new BrokerError("unauthorized", "invalid seat token file");
     try {
       res = await request(this.socketPath, { v: PROTOCOL_VERSION, op, args, token });
     } catch (e) {
-      if (this.fallback && actingAlias !== OWNER) return this.degraded(op, args);
+      if (this.fallback && seatFile === undefined && !actingAlias?.includes("/") && actingAlias !== OWNER) return this.degraded(op, args);
       throw e;
     }
     if (!res.ok) throw new BrokerError(res.error.code, res.error.message, res.error.data);
@@ -343,6 +351,14 @@ export class Client {
     if (res?.replaced && typeof res.previousSessionId === "string") clearAliasForSession(res.previousSessionId);
     return res;
   }
+  openSeat(parent: string, name: string, peers: string[], ttlS: number): Promise<{ alias: string; tokenFile: string }> {
+    return this.call("seat_open", { parent, name, peers, ttlS }, parent);
+  }
+
+  closeSeat(parent: string, name: string): Promise<{ closed: string }> {
+    return this.call("seat_close", { parent, name }, parent);
+  }
+
   /** Give up a name for good: its row and token go, unless mail is still waiting in it. */
   async release(alias: string): Promise<any> {
     const res = await this.call("release", { alias }, alias);

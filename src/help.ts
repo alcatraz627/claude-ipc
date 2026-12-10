@@ -25,6 +25,13 @@ export interface VerbHelp {
 
 export const VERBS: VerbHelp[] = [
   {
+    name: "seat",
+    summary: "open or close a child session mailbox",
+    usage: ["claude-ipc seat open <name> [--peers a,b] [--ttl 4h]", "claude-ipc seat close <name>"],
+    flags: [["--peers a,b", "other registered peers the seat can message"], ["--ttl 4h", "seat lifetime (default 4h)"]],
+    examples: ["claude-ipc seat open codex --ttl 30m", "claude-ipc seat close codex"],
+  },
+  {
     name: "send",
     summary: "message a session or a project directory",
     usage: [`claude-ipc send --to <alias> | --to-project <dir|name> [options] "<body>"`],
@@ -425,7 +432,7 @@ const GROUPS: Group[] = [
   {
     title: "IDENTITY",
     rows: [
-      ["register release", "claim a name, or give it up"],
+      ["register release seat", "manage session and seat names"],
       ["who", "ranked matches for half a name"],
       ["grant revoke grants", "coordinator roles"],
     ],

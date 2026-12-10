@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createSign, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, statSync, mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
@@ -374,4 +374,65 @@ describe("flag wiring — every allowlisted flag observably does something", () 
 
   // deliberately not covered: `compose --from` (interactive, needs a tty —
   // exercised by the compose flow itself), and verbs with empty allowlists.
+});
+
+test("seat CLI wires peers and TTL, pins --from to the seat credential, and retires its private file", async () => {
+  const db = new MemoryBackend();
+  let now = 1000;
+  const clock = () => now;
+  const registry = new Registry(db, clock, { idleS: 300, offlineS: 1800 });
+  const router = new Router(db, registry, clock, () => crypto.randomUUID());
+  const sock = tmpSock();
+  const broker = startBroker({ router, socketPath: sock });
+  const originalAlias = process.env.CLAUDE_IPC_ALIAS;
+  const originalFile = process.env.CLAUDE_IPC_TOKEN_FILE;
+  const log = console.log;
+  const err = console.error;
+  const lines: string[] = [];
+  const parent = "seat-cli-parent";
+  const peer = "seat-cli-peer";
+  const alias = parent + "/gemini";
+  const cli = (args: string[]) => run(args, { socketPath: sock });
+  try {
+    console.log = (value) => void lines.push(String(value));
+    console.error = () => {};
+    delete process.env.CLAUDE_IPC_TOKEN_FILE;
+    process.env.CLAUDE_IPC_ALIAS = parent;
+    const client = new Client(sock);
+    await client.register(parent, { sessionId: parent, cwd: "/p" });
+    await client.register(peer, { sessionId: peer, cwd: "/p" });
+    expect(await cli(["seat", "open", "gemini", "--peers", peer, "--ttl", "2m"])).toBe(0);
+    const assignment = lines.pop()!;
+    expect(assignment.startsWith(`CLAUDE_IPC_ALIAS=${alias} CLAUDE_IPC_TOKEN_FILE='`)).toBe(true);
+    const file = assignment.slice(assignment.indexOf("='") + 2, -1);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(file.startsWith(join(config.tokensDir, "@seats", parent) + "/")).toBe(true);
+    expect(assignment.includes(readFileSync(file, "utf8").trim())).toBe(false);
+    process.env.CLAUDE_IPC_ALIAS = alias;
+    process.env.CLAUDE_IPC_TOKEN_FILE = file;
+    expect(await cli(["send", "--to", peer, "hello"])).toBe(0);
+    for (const flags of [["--from", parent], ["--from", "user"], ["--for-owner"], ["--kind", "request"]]) {
+      expect(await cli(["send", "--to", peer, ...flags, "no"])).not.toBe(0);
+    }
+    expect(db.pending(peer).map(m => m.body)).toEqual(["hello"]);
+    now += 120;
+    expect(await cli(["send", "--to", peer, "expired"])).not.toBe(0);
+    process.env.CLAUDE_IPC_ALIAS = parent;
+    delete process.env.CLAUDE_IPC_TOKEN_FILE;
+    expect(await cli(["seat", "open", "gemini"])).toBe(0);
+    const next = lines.pop()!;
+    const nextFile = next.slice(next.indexOf("='") + 2, -1);
+    expect(nextFile).not.toBe(file);
+    expect(existsSync(file)).toBe(false);
+    expect(await cli(["seat", "close", "gemini"])).toBe(0);
+    expect(existsSync(nextFile)).toBe(false);
+  } finally {
+    if (originalAlias === undefined) delete process.env.CLAUDE_IPC_ALIAS;
+    else process.env.CLAUDE_IPC_ALIAS = originalAlias;
+    if (originalFile === undefined) delete process.env.CLAUDE_IPC_TOKEN_FILE;
+    else process.env.CLAUDE_IPC_TOKEN_FILE = originalFile;
+    console.log = log;
+    console.error = err;
+    broker.stop();
+  }
 });

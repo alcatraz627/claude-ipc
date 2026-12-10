@@ -23,6 +23,7 @@ _claude_ipc() {
     'verify:whether the owner typed or signed what a message carries'
     'register:claim a mailbox name for this session'
     'release:give a name up for good'
+    'seat:open or close a scoped name for a Codex or Gemini helper'
     'who:ranked matches for a half-remembered name'
     'grant:make an agent coordinator for one project'
     'revoke:take a coordinator role back'
@@ -64,6 +65,7 @@ _claude_ipc() {
     status) _arguments '--operator[show bodies you are not a party to (the owner at a terminal)]' '--all[older spelling of --operator]' '--help[print the command page]' ;;
     log) _arguments '--peer[only traffic to or from this alias]:value:' '--since[seconds since the epoch]:value:' '--operator[bodies for the whole machine; otherwise only your own project’s]' '--all[older spelling of --operator]' '--help[print the command page]' ;;
     verify) _arguments '--json[machine-readable]' '--help[print the command page]' ;;
+    seat) _arguments '1:action:(open close)' '2:seat name:' '--peers[other names the seat may message, comma separated]:value:' '--ttl[how long the seat lives, such as 4h]:value:' '--help[print the command page]' ;;
     register) _arguments '--as[the alias, as a flag]:value:' '--tty[the terminal device, such as /dev/ttys004]:value:' '--service[a non-session identity (server, cron, bot) that never heartbeats and is never pruned]' '--takeover[take a name from a session that is still running]' '--help[print the command page]' ;;
     release) _arguments '--help[print the command page]' ;;
     who) _arguments '--json[machine-readable]' '--help[print the command page]' ;;

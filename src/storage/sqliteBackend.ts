@@ -123,6 +123,7 @@ interface RegRow {
   token: string | null;
   succeeded_sid: string | null;
   service: number | null;
+  seat: string | null;
 }
 
 function toMessage(r: MsgRow): Message {
@@ -181,6 +182,8 @@ export class SqliteBackend implements StorageBackend {
     this.db.run("PRAGMA foreign_keys = ON");
     this.db.exec(SCHEMA);
     this.db.transaction(() => {
+      const registryCols = this.db.query("PRAGMA table_info(registry_snapshot)").all() as { name: string }[];
+      if (!registryCols.some((c) => c.name === "seat")) this.db.run("ALTER TABLE registry_snapshot ADD COLUMN seat TEXT");
       const columns = this.db.query("PRAGMA table_info(messages)").all() as { name: string }[];
       if (!columns.some((c) => c.name === "sender_authenticated")) {
         this.db.run("ALTER TABLE messages ADD COLUMN sender_authenticated INTEGER");
@@ -538,8 +541,8 @@ export class SqliteBackend implements StorageBackend {
       }
       this.db.run("DELETE FROM registry_snapshot");
       const stmt = this.db.query(
-        `INSERT INTO registry_snapshot (alias, session_id, cwd, caps, pid, tty, last_seen, status, token, succeeded_sid, service)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO registry_snapshot (alias, session_id, cwd, caps, pid, tty, last_seen, status, token, succeeded_sid, service, seat)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       );
       for (const e of rows) {
         stmt.run(
@@ -554,6 +557,7 @@ export class SqliteBackend implements StorageBackend {
           e.token,
           e.succeededSid ?? null,
           e.service ? 1 : null,
+          e.seat ? JSON.stringify(e.seat) : null,
         );
       }
     });
@@ -573,6 +577,7 @@ export class SqliteBackend implements StorageBackend {
       status: r.status as RegistryEntry["status"],
       token: r.token ?? null,
       ...(r.succeeded_sid ? { succeededSid: r.succeeded_sid } : {}),
+      ...(r.seat ? { seat: JSON.parse(r.seat) } : {}),
       ...(r.service ? { service: true } : {}),
     }));
   }

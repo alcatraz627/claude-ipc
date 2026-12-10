@@ -81,7 +81,14 @@ export class Router {
       return fail("bad_version", `broker speaks protocol ${PROTOCOL_VERSION}, client sent ${req.v}`);
     }
     try {
+      if (req.token?.startsWith("seat-")) {
+        const denied = this.checkSeatScope(req);
+        if (denied) return denied;
+      }
       switch (req.op) {
+        case "seat_open":
+        case "seat_close":
+          return this.manageSeat(req);
         case "register":
           return this.register(req);
         case "heartbeat":
@@ -162,6 +169,50 @@ export class Router {
    */
   private static readonly RESERVED = new Set(["ipc", "*"]);
 
+  private manageSeat(req: Request): Response {
+    const { parent, name, peers = [], ttlS = 4 * 3600 } = req.args;
+    if (typeof parent !== "string" || typeof name !== "string" || !name || sanitizeAlias(name) !== name) {
+      return fail("bad_args", "seat needs a parent and a lowercase seat name");
+    }
+    const entry = this.registry.get(parent);
+    if (!entry || entry.seat || entry.service || !req.token || this.registry.tokenOf(parent) !== req.token) {
+      return fail("unauthorized", "only the registered parent session can manage its seats");
+    }
+    const alias = `${parent}/${name}`;
+    if (req.op === "seat_close") {
+      if (!this.registry.has(alias)) return fail("no_peer", `no active seat named ${alias}`);
+      this.registry.closeSeat(alias);
+      return ok({ closed: alias });
+    }
+    if (this.registry.has(alias)) return fail("alias_taken", `${alias} is already open`);
+    if (typeof ttlS !== "number" || !Number.isSafeInteger(ttlS + this.now()) || ttlS <= 0 ||
+        !Array.isArray(peers) || !peers.every(p => typeof p === "string" && !!p && this.registry.has(p))) {
+      return fail("bad_args", "seat open needs a positive TTL and registered peer names");
+    }
+    return ok(this.registry.openSeat(entry, name, peers, ttlS));
+  }
+
+  private checkSeatScope(req: Request): Response | null {
+    const a = req.args;
+    const alias = req.op === "send" ? a.from : a.alias;
+    const entry = typeof alias === "string" ? this.registry.get(alias) : null;
+    if (!entry?.seat || this.registry.tokenOf(entry.alias) !== req.token) {
+      return fail("unauthorized", "the seat token does not authorize this identity");
+    }
+    if (req.op === "check" && !a.project && a.consume === true) return null;
+    if (req.op !== "send" || (a.kind !== "inform" && a.kind !== "query") || a.contextPtr != null) {
+      return fail("unauthorized", "a seat can send an inform or query as itself and consume its own inbox");
+    }
+    const { parent, peers, parentSessionId } = entry.seat;
+    if (a.to !== parent && !peers.includes(a.to as string)) return fail("not_allowed", "recipient is outside this seat's peers");
+    if (a.to !== parent && this.registry.get(a.to as string)?.sessionId === parentSessionId) {
+      return fail("self_send", "this peer is another name for the parent session");
+    }
+    const allowed = this.allowlist[a.to as string];
+    if (allowed && !allowed.includes(parent)) return fail("not_allowed", "the parent may not target this peer");
+    return null;
+  }
+
   private register(req: Request): Response {
     const a = req.args as {
       alias?: string;
@@ -197,6 +248,7 @@ export class Router {
       this.registry.registerOwnerRow({ cwd: a.cwd ?? "", caps: a.caps });
       return ok({ alias: "user", registered: true, replaced: false });
     }
+    if (a.sessionId.startsWith("seat:")) return fail("bad_args", "seat session IDs are broker-issued");
     if (a.sessionId === "svc:user") return fail("bad_args", "the owner service has a dedicated session");
     // An alias is interpolated raw into every rendered ⟨…⟩ frame; neutralization
     // covers brackets but not control chars — a newline would forge a whole extra
@@ -253,6 +305,7 @@ export class Router {
   private requireOwner(req: Request, alias: string): Response | null {
     if (alias === "user") return this.isOwnerToken(req) ? null : fail("unauthorized", "only an owner session can act as user");
     const tok = this.registry.tokenOf(alias);
+    if (alias.includes("/") && !isProjectAddress(alias) && (!tok || tok !== req.token)) return fail("unauthorized", "a seat needs its active token");
     if (tok && req.token !== tok) return fail("unauthorized", `not authorized to act as ${alias}`);
     return null;
   }
@@ -271,6 +324,7 @@ export class Router {
         : { denied: fail("unauthorized", `"user" is the owner's identity and needs an owner session, so nothing was ${verb}.`) };
     }
     const tok = this.registry.tokenOf(alias);
+    if (alias.includes("/") && (!tok || tok !== req.token)) return { denied: fail("unauthorized", "a seat needs its active token") };
     if (tok) return req.token === tok ? { unverified: false } : { denied: fail("unauthorized", `not authorized to act as ${alias}`) };
     if (!this.trust.tokensRequired) return { unverified: true };
     const grace = this.trust.tokenGraceUntil;
@@ -299,6 +353,7 @@ export class Router {
    */
   async unlockOwner(req: Request): Promise<Response> {
     if (req.v !== PROTOCOL_VERSION) return fail("bad_version", "incompatible protocol version");
+    if (req.token?.startsWith("seat-")) return fail("unauthorized", "a seat cannot unlock an owner session");
     const a = (req.args ?? {}) as { password?: unknown; label?: unknown; keep?: unknown; ttlS?: unknown };
     const label = typeof a.label === "string" && a.label ? a.label : "owner";
     if (!OWNER_LABEL.test(label)) return fail("bad_args", "the label is lowercase letters, digits, dots and dashes");
@@ -496,6 +551,7 @@ export class Router {
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
       : (senderPtr ?? null);
+    if (sender?.seat) contextPtr = { sessionId: sender.sessionId, cwd: sender.cwd, transcriptPath: "" };
     if (actor.unverified) {
       contextPtr = { transcriptPath: "", cwd: "", sessionId: "", ...contextPtr, unverifiedIdentity: true };
     }
@@ -964,6 +1020,10 @@ export class Router {
     const stamp = this.identityStamp(actor);
     this.registry.touchByAct(a.from); // an authorized reply is proof of life
     const origin = this.backend.originOf(a.corrId);
+    const original = origin ?? this.backend.get(a.corrId);
+    if (original?.fromAlias.includes("/") && original.contextPtr?.sessionId !== this.registry.get(original.fromAlias)?.sessionId) {
+      return fail("no_peer", "the seat that sent this message has closed or expired");
+    }
     const card = a.contextPtr?.card;
     let contextPtr = stamp;
     if (card !== undefined) {
@@ -1012,7 +1072,7 @@ export class Router {
       contextPtr = { sessionId: "svc:user", cwd: "", transcriptPath: "", card, cardParent };
     }
     if (!origin) {
-      const msg = this.backend.get(a.corrId);
+      const msg = original;
       if (msg) {
         // An inform's RECIPIENT may reply — it threads a correlated response back
         // to the author without any of the ask machinery (informs never open an

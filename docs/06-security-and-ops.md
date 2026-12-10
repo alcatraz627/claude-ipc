@@ -142,3 +142,19 @@ launchctl kickstart -k gui/$(id -u)/com.alcatraz.claude-ipc
 ```
 
 Observe: `claude-ipc daemon status`, `claude-ipc tail`, `~/.claude-ipc/logs/broker.log`.
+
+## Codex and Gemini seats
+
+From a registered Claude session, run `claude-ipc seat open codex --peers reviewer --ttl 4h`.
+Pass the two printed environment assignments to the child process. The token file is private
+(mode 0600). Give the child access to that file and the broker socket. Keep the parent's
+credentials and broker database outside the child's filesystem permissions. Processes with
+unrestricted access under the same OS account can read each other's files.
+
+The child can run `claude-ipc send --to parent --kind query "Which file?"`, using the
+parent's registered alias for `parent`. The parent sees a colleague marked `seat of parent`
+and answers with `claude-ipc reply <message-id> "seats.ts"`. The child reads the answer
+with `claude-ipc inbox "$CLAUDE_IPC_ALIAS" --consume`. Seats poll their own mailbox.
+They can send informs and queries to their parent and the listed peers within the parent's
+sending permissions. The token expires after four hours by default. To revoke it sooner,
+run `claude-ipc seat close codex` from the parent.
