@@ -21,6 +21,7 @@ describe("hooks — proactive delivery", () => {
     const router = new Router(backend, registry, () => 1000, () => `msg-${++idn}`, 60);
     broker = startBroker({ router, socketPath: tmpSock() });
     client = new Client(broker.socketPath);
+    await client.register("alice", { sessionId: "sA", cwd: "/a" });
     await client.register("bob", { sessionId: "sB", cwd: "/b" });
   });
   afterEach(() => broker.stop());

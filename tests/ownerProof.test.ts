@@ -242,6 +242,10 @@ describe("a message with no proof", () => {
   });
   test("slash commands retain only typed arguments and surrounding typed words", () => {
     const body = "First check the wording. <command-name>/note</command-name><command-args>record <system-reminder>system label</system-reminder>here</command-args>";
+    const sample = "<command-name>/example</command-name><command-args>sample text</command-args>";
+    for (const block of [`<pasted_content>${sample}</pasted_content>`, `<system-reminder>${sample}</system-reminder>`]) {
+      expect(ownerTypedText({ type: "user", ...human, ...msg(`Review the sample below.\n${block}`) })).toBe("Review the sample below.");
+    }
     const cleaned = ownerTypedText({ type: "user", ...human, ...msg(body) });
     expect(cleaned?.replace(/\s+/g, " ")).toBe("First check the wording. /note record here");
   });
@@ -267,6 +271,14 @@ describe("a message with no proof", () => {
     const limit = "Record these notes please. ".padEnd(3999, "x") + ".";
     expect(inspect(limit, limit)?.owner).toBe(true);
     expect(inspect(limit + ".", limit + ".")?.mark).toBe("owner's words, excerpt");
+  });
+
+  test("a coordinator's excerpt keeps its source label", () => {
+    const out = formatMessages([{ id: "msg-1", kind: "inform", corrId: null, status: null, errorCode: null,
+      fromAlias: "peer", body: "notes", contextPtr: { sessionId: SID, transcriptPath: "", cwd: "/w",
+        coordinator: { project: "/w" }, ownerQuote: quoteOf("u-typed") } }], "me");
+    expect(out).toContain("coordinator · w · owner's words, excerpt");
+    expect(out).toContain(`Yes, ${WORDS}, thanks`);
   });
 
   test("a valid quote reads owner, verified: act on the words, with no peer-cannot-grant line", () => {

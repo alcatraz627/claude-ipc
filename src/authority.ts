@@ -213,7 +213,10 @@ export function trustOf(m: Inspectable, root: string = config.transcriptRoot): T
     };
   }
   const coord = m.contextPtr?.coordinator;
-  if (coord) return { tier: "colleague", coordinator: true, tag: `coordinator · ${basename(coord.project) || coord.project}`, detail: v?.detail ?? null };
+  if (coord) {
+    const tag = ["coordinator", basename(coord.project) || coord.project, v?.mark].filter(Boolean).join(" · ");
+    return { tier: "colleague", coordinator: true, tag, detail: v?.detail ?? null };
+  }
   return { tier: "colleague", coordinator: false, tag: marks("colleague", v?.mark), detail: v?.detail ?? null };
 }
 

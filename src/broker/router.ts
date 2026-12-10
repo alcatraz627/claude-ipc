@@ -1196,7 +1196,7 @@ export class Router {
         body: a.reason ?? "",
         conversationId: origin.conversationId,
         senderAuthenticated: !stamp,
-      contextPtr: stamp,
+        contextPtr: stamp,
       });
       this.backend.append(resp);
       this.backend.enqueue(resp.id, origin.fromAlias);
