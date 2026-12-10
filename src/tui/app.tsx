@@ -184,7 +184,7 @@ function App({ client }: { client: Client }) {
     const candidates = actingCandidates(snapshot.peers);
     if (candidates.length === 0) {
       setIdentitySettled(true);
-      setToast({ text: "no identity to act as — read-only", kind: "err" });
+      setToast({ text: "read-only · no identity", kind: "err" });
       return;
     }
     // hidden = token-held aliases the default view cuts; computed HERE, never in render
@@ -204,9 +204,9 @@ function App({ client }: { client: Client }) {
       pauseSettled.current = true; // mount is not a toggle
       return;
     }
-    if (paused) setToast({ text: "refresh paused. u resumes, R refreshes once", kind: "ok" });
+    if (paused) setToast({ text: "paused", kind: "ok" });
     else {
-      setToast({ text: "refresh resumed", kind: "ok" });
+      setToast({ text: "resumed", kind: "ok" });
       void refreshRef.current();
     }
   }, [paused]);
@@ -358,7 +358,7 @@ function App({ client }: { client: Client }) {
   function openCompose(prefillTo?: string): void {
     if (!requireIdentity()) return;
     const recipients = recipientOptions(grouped, process.cwd());
-    if (recipients.length === 0) return setToast({ text: "nobody to send to yet", kind: "err" });
+    if (recipients.length === 0) return setToast({ text: "no recipients", kind: "err" });
     setModal({
       t: "compose",
       step: prefillTo ? "kind" : "to",
@@ -379,7 +379,7 @@ function App({ client }: { client: Client }) {
 
   /** Advance out of the body step; an empty body never proceeds toward send. */
   function bodyDone(c: ComposeState): void {
-    if (!c.body.text.trim()) return setToast({ text: "the body is empty — nothing to send yet", kind: "err" });
+    if (!c.body.text.trim()) return setToast({ text: "body empty", kind: "err" });
     patchCompose({ step: c.kind === "inform" ? "confirm" : "replyBy" });
   }
 
@@ -391,14 +391,14 @@ function App({ client }: { client: Client }) {
     const edited = await editInEditor(c.body.text);
     editorBusyRef.current = false;
     setEditorBusy(false);
-    if (edited === null) return setToast({ text: "$EDITOR aborted — body unchanged", kind: "err" });
+    if (edited === null) return setToast({ text: "editor closed · body unchanged", kind: "err" });
     patchCompose({ body: { text: edited, cursor: edited.length } });
   }
 
   async function submitCompose(c: ComposeState): Promise<void> {
     const from = requireIdentity();
     if (!from || !c.to) return;
-    if (!c.body.text.trim()) return setToast({ text: "the body is empty — nothing was sent", kind: "err" });
+    if (!c.body.text.trim()) return setToast({ text: "body empty · not sent", kind: "err" });
     try {
       const replyByS = c.kind === "inform" ? undefined : REPLY_BY_OPTIONS[c.replyBySel]!.value;
       const res = (await client.send({ from, to: c.to, kind: c.kind, body: c.body.text, replyByS, contextPtr: ownerTerminalStamp(from) })) as {
@@ -412,7 +412,7 @@ function App({ client }: { client: Client }) {
       setModal(null);
       void refresh();
     } catch (e) {
-      const text = e instanceof BrokerError ? `refused (${e.code}): ${e.message.slice(0, 90)}` : String(e).slice(0, 90);
+      const text = e instanceof BrokerError ? `refused · ${e.detail.slice(0, 90)}` : String(e).slice(0, 90);
       setToast({ text, kind: "err" });
     }
   }
@@ -433,13 +433,13 @@ function App({ client }: { client: Client }) {
 
   function requireIdentity(): string | null {
     if (identity) return identity.alias;
-    setToast({ text: "read-only — @ to pick an identity", kind: "err" });
+    setToast({ text: "read-only · @ picks one", kind: "err" });
     return null;
   }
 
   function openAskModal(t: "reply" | "decline"): void {
     // never a silent no-op: a keypress that does nothing must say why
-    if (!selectedMsg) return setToast({ text: "inbox is empty — nothing to act on", kind: "err" });
+    if (!selectedMsg) return setToast({ text: "inbox empty", kind: "err" });
     if (!requireIdentity()) return;
     const acts = actionsFor(selectedMsg);
     if (t === "reply" && !acts.reply) return setToast({ text: "nothing is owed on this — reply targets an ask", kind: "err" });
@@ -448,7 +448,7 @@ function App({ client }: { client: Client }) {
   }
 
   async function runAction(kind: "accept" | "snooze"): Promise<void> {
-    if (!selectedMsg) return setToast({ text: "inbox is empty — nothing to act on", kind: "err" });
+    if (!selectedMsg) return setToast({ text: "inbox empty", kind: "err" });
     const alias = requireIdentity();
     if (!alias) return;
     const acts = actionsFor(selectedMsg);
@@ -461,7 +461,7 @@ function App({ client }: { client: Client }) {
 
   /** `a` asks before it accepts: an accept cannot be taken back. */
   function askAccept(): void {
-    if (!selectedMsg) return setToast({ text: "inbox is empty — nothing to act on", kind: "err" });
+    if (!selectedMsg) return setToast({ text: "inbox empty", kind: "err" });
     if (!requireIdentity()) return;
     if (!actionsFor(selectedMsg).accept) return setToast({ text: "only a request can be accepted", kind: "err" });
     setModal({ t: "accept", msg: selectedMsg });
@@ -495,7 +495,7 @@ function App({ client }: { client: Client }) {
     const f = fields[i];
     if (!f) return;
     const ok = await copyToClipboard(f.value);
-    setToast(ok ? { text: `copied ${f.label}`, kind: "ok" } : { text: "copy failed (pbcopy)", kind: "err" });
+    setToast(ok ? { text: `copied ${f.label}`, kind: "ok" } : { text: "copy failed", kind: "err" });
     setModal(null);
   }
 
@@ -528,7 +528,7 @@ function App({ client }: { client: Client }) {
 
   function openIdentityPicker(): void {
     const candidates = actingCandidates(snapshot.peers);
-    if (candidates.length === 0) return setToast({ text: "no registered identities to act as", kind: "err" });
+    if (candidates.length === 0) return setToast({ text: "no identities", kind: "err" });
     const hidden = actingCandidates(snapshot.peers, true).length - candidates.length;
     setModal({ t: "identity", candidates, sel: 0, showOffline: false, hidden });
   }
@@ -677,7 +677,7 @@ function App({ client }: { client: Client }) {
         return;
       }
       if (input === "m") {
-        if (!selectedMsg) return setToast({ text: "inbox is empty — nothing to mark", kind: "err" });
+        if (!selectedMsg) return setToast({ text: "inbox empty", kind: "err" });
         if (seen.has(selectedMsg.id)) seen.delete(selectedMsg.id);
         else seen.add(selectedMsg.id);
         setSeenTick((t) => t + 1);
@@ -714,7 +714,7 @@ function App({ client }: { client: Client }) {
       if (input === "i" || key.rightArrow) return setFocusedPane("inbox");
       if (key.return) {
         if (!selected) return setToast({ text: "no peer selected", kind: "err" });
-        if (selected.you) return setToast({ text: "that's you — the broker refuses self-sends", kind: "err" });
+        if (selected.you) return setToast({ text: "that row is you", kind: "err" });
         return openCompose(selected.alias);
       }
       if (key.escape) {
@@ -740,7 +740,7 @@ function App({ client }: { client: Client }) {
       if (input === "G") return setSelFn(Math.max(0, len - 1));
       if (input === "o" && view === "log") {
         setLogOperator((v) => !v);
-        return setToast({ text: logOperator ? "bodies: party-scoped" : "bodies: OPERATOR — everything on this machine", kind: "ok" });
+        return setToast({ text: logOperator ? "bodies: party-scoped" : "bodies: operator · whole machine", kind: "ok" });
       }
       if (input === "w" && view === "log") return setLogWrap((v) => !v); // R14: rows wrap full bodies
       if (input === "/" && view === "log") return setLogQueryEditing(true);
@@ -808,7 +808,7 @@ function App({ client }: { client: Client }) {
   // screen; raw mode drains via the useInput isActive gate above (AlternateScreen
   // does NOT manage it — review #5); remounting repaints the whole dashboard.
   if (editorBusy) {
-    return <Text dim>editing in $EDITOR — the dashboard returns when it exits…</Text>;
+    return <Text dim>editing in $EDITOR</Text>;
   }
 
   return (

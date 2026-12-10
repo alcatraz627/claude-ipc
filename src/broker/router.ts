@@ -1361,7 +1361,7 @@ export class Router {
     // whose alias got pruned would poll a void forever with no signal (observed
     // live 2026-07-22). Fail so the caller learns to re-register.
     if (!this.registry.has(a.alias)) {
-      return fail("not_registered", `${a.alias} is not registered — no inbox exists to count. Re-register: claude-ipc register ${a.alias}`);
+      return fail("not_registered", `${a.alias} is not registered · find the name: claude-ipc who ${a.alias}`);
     }
     const denied = this.requireOwner(req, a.alias); // your own inbox size only
     if (denied) return denied;
@@ -1634,7 +1634,7 @@ export class Router {
    * traffic". The operator opts into the full firehose explicitly (`--operator`);
    * a confused agent's reflexive history() never carries that flag.
    */
-  private static readonly HIDDEN_BODY = "[hidden — you are not a party to this message; run with --operator to see all bodies]";
+  private static readonly HIDDEN_BODY = "[hidden: you are not a party to this message]";
   private stripForCaller(req: Request, operator: boolean): (m: Message) => Message {
     const self = this.aliasOfToken(req);
     // Resolve the caller's whole session — all its aliases + its cwd — ONCE, not

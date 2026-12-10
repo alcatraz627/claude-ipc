@@ -120,7 +120,8 @@ export function request(socketPath: string, req: Request, timeoutMs: number = co
 export class BrokerError extends Error {
   constructor(
     public readonly code: string,
-    detail: string,
+    /** The broker's words without the code in front, for a screen that shows them. */
+    public readonly detail: string,
     public readonly data?: unknown,
   ) {
     super(`${code}: ${detail}`);

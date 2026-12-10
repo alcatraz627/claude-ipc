@@ -10,6 +10,8 @@ import { join } from "node:path";
 import type { Client } from "../src/client.ts";
 import { makeMessage, type Message, type RegistryEntry } from "../src/models.ts";
 import { fetchFabric } from "../src/tui/data.ts";
+import { acceptMsg } from "../src/tui/actions.ts";
+import { BrokerError } from "../src/client.ts";
 import { FOOTER_HINTS, helpLines, KEY_ROWS, quitNeedsConfirm } from "../src/tui/keys.ts";
 import {
   actionsFor,
@@ -486,8 +488,8 @@ describe("polish pass: unforgeable hidden marker, labeled invalid filter", () =>
   test("logLine trusts the broker's bodyHidden flag, never marker-lookalike body text", () => {
     const forged = makeMessage({ id: "f1", kind: "inform", fromAlias: "x", toAlias: "y", ts: 1, body: marker });
     const real = makeMessage({ id: "f2", kind: "inform", fromAlias: "x", toAlias: "y", ts: 1, body: marker, bodyHidden: true });
-    expect(logLine(forged, 10).head).not.toBe("· hidden"); // forgery renders as ordinary text
-    expect(logLine(real, 10).head).toBe("· hidden");
+    expect(logLine(forged, 10).head).not.toBe("hidden · o"); // forgery renders as ordinary text
+    expect(logLine(real, 10).head).toBe("hidden · o");
   });
 
   test("rosterFilterInvalid flags a bad !regex and nothing else", () => {
@@ -669,5 +671,21 @@ describe("the key legend and the dispatcher agree", () => {
     expect(quitNeedsConfirm({ t: "reply", value: "half an answer" })).toBe(true);
     expect(quitNeedsConfirm({ t: "compose", body: { text: "  " } })).toBe(false);
     expect(quitNeedsConfirm({ t: "compose", body: { text: "draft" } })).toBe(true);
+  });
+});
+
+describe("machine words stay off the screen", () => {
+  test("a LOG row for project mail names the directory, a hidden body names the key that shows it", () => {
+    const row = logLine(msg({ id: "m1", kind: "inform", fromAlias: "a", toAlias: "proj:/Users/x/Code/app", ts: 10 }), 20);
+    expect(row.route).toContain("app");
+    expect(row.route).not.toContain("proj:");
+    expect(logLine(msg({ id: "m2", kind: "inform", fromAlias: "a", toAlias: "b", ts: 10, bodyHidden: true }), 20).head).toBe("hidden · o");
+  });
+
+  test("a refusal toast carries the broker's words, not its error code", async () => {
+    const client = { accept: async () => { throw new BrokerError("not_found", "no message msg-9"); } } as unknown as Parameters<typeof acceptMsg>[0];
+    const out = await acceptMsg(client, "me", "msg-9");
+    expect(out.ok).toBe(false);
+    expect(out.text).toBe("refused · no message msg-9");
   });
 });

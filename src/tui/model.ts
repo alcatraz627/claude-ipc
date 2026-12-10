@@ -348,7 +348,12 @@ export function messagePreview(
   if (m.corrId) rows.push({ label: "answers", value: m.corrId });
   if (thread?.question) rows.push({ label: "asked", value: inlineHead(thread.question, 120) });
   if (thread && thread.replies > 0) rows.push({ label: "thread", value: `${thread.replies} repl${thread.replies === 1 ? "y" : "ies"} so far` });
-  return { title: m.id, rows, body: sanitizeBlock(m.body) };
+  return { title: m.id, rows, body: m.bodyHidden ? "hidden · o in LOG" : sanitizeBlock(m.body) };
+}
+
+/** A mailbox address as a person reads it: project mail shows its directory name, not the `proj:` prefix. */
+export function shownAddress(addr: string): string {
+  return addr.startsWith("proj:") ? (addr.slice(5).split("/").filter(Boolean).pop() ?? addr.slice(5)) : addr;
 }
 
 /** One LOG line: clock, route, kind, sanitized head — the `tail` line, as data. */
@@ -359,9 +364,9 @@ export function logLine(m: Message, nowS: number): { age: string; route: string;
   const hidden = m.bodyHidden === true;
   return {
     age: ageLabel(m.ts, nowS),
-    route: `${sanitizeInline(m.fromAlias)}→${sanitizeInline(m.toAlias)}`,
+    route: `${sanitizeInline(m.fromAlias)}→${sanitizeInline(shownAddress(m.toAlias))}`,
     kind: m.kind + (m.status === "error" ? `:${m.errorCode ?? "error"}` : ""),
-    head: hidden ? "· hidden" : inlineHead(m.body, 48),
+    head: hidden ? "hidden · o" : inlineHead(m.body, 48),
     err: m.status === "error",
   };
 }
@@ -419,7 +424,7 @@ export function recipientOptions(rows: RosterRow[], cwd: string): { label: strin
     }));
   return [
     ...peers,
-    { label: `proj: ${cwd}  (whoever works in this tree)`, value: `proj:${cwd}` },
+    { label: `project ${cwd.split("/").pop() || cwd} · ${cwd}`, value: `proj:${cwd}` },
     { label: "* broadcast to all live peers", value: "*" },
   ];
 }

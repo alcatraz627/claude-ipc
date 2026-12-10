@@ -66,7 +66,7 @@ describe("local visibility, but no cross-session transcript pointers", () => {
     const seen = call("history", {}, "nosy").result?.messages as { body: string; fromAlias: string }[];
     expect(seen[0]?.fromAlias).toBe("alice"); // routing metadata is still visible
     expect(seen.some((m) => m.body.includes("hunter2"))).toBe(false); // the secret is not
-    expect(seen[0]?.body).toContain("--operator"); // the redaction names the way in
+    expect(seen[0]).toMatchObject({ bodyHidden: true }); // the flag says why; each surface words its own way in
   });
 
   test("--operator gives the human the full-machine firehose (bodies and all)", () => {

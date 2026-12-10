@@ -161,13 +161,12 @@ function parseReplyBy(raw: FlagValue | undefined, optedOut: boolean): number | n
  */
 function replyByContract(msgId: string, to: string, replyByS: number | null, releaseAfterS: number | null): string {
   if (replyByS === null || releaseAfterS === null) {
-    return `sent ${msgId} to ${to}. No reply expected — nobody will be chased for one.`;
+    return `sent ${msgId} to ${to}. No reply expected.`;
   }
   const dur = (x: number): string => (x >= 60 && x % 60 === 0 ? `${x / 60}m` : `${x}s`);
   return (
-    `sent ${msgId} to ${to}. They get nudged at ${dur(replyByS)}; at ${dur(releaseAfterS)} you'll be told nobody has ` +
-    `answered and may proceed without one — the ask stays open, and a late reply still reaches you. ` +
-    `Opt out on a final message: --no-reply-expected`
+    `sent ${msgId} to ${to}. They get nudged at ${dur(replyByS)}; at ${dur(releaseAfterS)} you are told if no answer came.\n` +
+    `  Final message in a chain: --no-reply-expected`
   );
 }
 
@@ -406,6 +405,13 @@ export function withinOneEdit(a: string, b: string): boolean {
 }
 
 class OwnerPromptError extends Error {}
+
+/** A failure as `what failed · try: <command>`: the broker's words without its error code, and a next step. */
+function failureLine(e: unknown, cmd: string): string {
+  const text = e instanceof BrokerError ? e.detail : e instanceof Error ? e.message : String(e);
+  if (!(e instanceof BrokerError) && /ENOENT|ECONNREFUSED|socket/i.test(text)) return "broker unreachable · try: claude-ipc daemon start";
+  return `${text} · try: claude-ipc help ${cmd}`;
+}
 
 export async function run(
   argv: string[],
@@ -885,14 +891,13 @@ export async function run(
             // that predates --expect-reply and needs a restart; a service sender or a
             // broker that was down (degraded send) lands here too.
             console.error(
-              `WARNING: --expect-reply was NOT recorded, so ${to} does not owe a reply to ${sent.msgId}. ` +
-                `The broker may predate this flag (restart it), or this sender is a service. Send it as --kind query to be sure.`,
+              `WARNING: --expect-reply was NOT recorded, so ${to} does not owe ${sent.msgId}.\n` +
+                `  Send it as --kind query, or restart the broker if it predates the flag.`,
             );
           } else if (!expectReply && sent.owed !== true && to !== "*" && holdsAskPhrase(sendBody)) {
             console.error(
-              `warning: this inform reads like it wants an answer, but an inform with no question mark is not owed, ` +
-                `so nobody will chase ${to} for one. To make it owed, resend with --expect-reply (and --follow-up 10m to ` +
-                `choose when it is re-surfaced), or use --kind query. If no answer is needed, ignore this.`,
+              `warning: this inform reads like an ask, but it is not owed (no question mark).\n` +
+                `  To make it owed: --expect-reply [--follow-up 10m], or --kind query.`,
             );
           }
         }
@@ -905,8 +910,7 @@ export async function run(
         // proceed blind — the two vb lanes lost hold-requests exactly this way.
         if (sent.recipient?.status === "offline") {
           console.error(
-            `note: ${to}'s roster status is offline (${offlineSince(sent.recipient.lastSeen)}). ` +
-              `Mail waits for them; successors in their cwd are told at register. This describes the roster, not whether their process is alive.`,
+            `note: ${to} is offline on the roster (${offlineSince(sent.recipient.lastSeen)}); mail waits for them.`,
           );
         }
         return 0;
@@ -950,8 +954,7 @@ export async function run(
         out(replied);
         if (replied.asker?.status === "offline") {
           console.error(
-            `note: the asker's roster status is offline (${offlineSince(replied.asker.lastSeen)}). ` +
-              `Your answer waits in their mailbox; successors in their cwd are told at register.`,
+            `note: the asker is offline on the roster (${offlineSince(replied.asker.lastSeen)}); your answer waits for them.`,
           );
         }
         return 0;
@@ -1330,7 +1333,7 @@ export async function run(
           return 2;
         }
         const st = (await client.status(msgId, resolveSelfAlias(), flags.operator === true || flags.all === true)) as {
-          message: { id: string; kind: string; fromAlias: string; toAlias: string; body: string; ts: number; corrId: string | null; conversationId: string | null; contextPtr?: ContextPtr | null };
+          message: { id: string; kind: string; fromAlias: string; toAlias: string; body: string; bodyHidden?: boolean; ts: number; corrId: string | null; conversationId: string | null; contextPtr?: ContextPtr | null };
           responses: { id: string; fromAlias: string; terminal: boolean }[];
         };
         // --json for pipelines: `inbox` is JSON but `show` was human-only, so a
@@ -1345,7 +1348,7 @@ export async function run(
         if (m.corrId) out(`answers ${m.corrId}`);
         if (m.conversationId) out(`conversation ${m.conversationId}`);
         out("");
-        out(m.body || "(empty body)");
+        out(m.bodyHidden ? "hidden · --operator" : m.body || "(empty body)");
         const trust = trustOf({ ...m, self: m.toAlias });
         if (trust) {
           out("");
@@ -1647,7 +1650,7 @@ export async function run(
       console.error(e.message);
       return 2;
     }
-    console.error(`error: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(failureLine(e, cmd));
     // not_registered gets its own exit code so watchers (ipc-await.sh) can tell
     // "your alias is gone, re-register" from a transient broker outage — an
     // error CLASS travels as a code, never as a string to grep (gate HIGH-2)

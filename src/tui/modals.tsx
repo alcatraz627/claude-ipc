@@ -129,7 +129,7 @@ export function IdentityPicker({
   return (
     <Frame title="act as which identity?">
       <Box flexDirection="column" marginTop={1}>
-        <Text dim>This shell isn't a Claude session — pick a registered identity to act as.</Text>
+        <Text dim>no session · pick one</Text>
         {start > 0 && <Text dim>{`  ▲ ${start} more`}</Text>}
         {shown.map((c, i) => {
           const { dot, context } = candidateLine(c);
@@ -148,7 +148,7 @@ export function IdentityPicker({
       </Box>
       <Box marginTop={1}>
         <Text dim>
-          {`${sel + 1}/${candidates.length} · ↑↓ move · enter pick${offlineHint ? ` · ${offlineHint}` : ""} · esc = read-only`}
+          {`${sel + 1}/${candidates.length} · ↑↓ move · enter pick${offlineHint ? ` · ${offlineHint}` : ""} · esc read-only`}
         </Text>
       </Box>
     </Frame>

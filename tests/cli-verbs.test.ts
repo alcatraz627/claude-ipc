@@ -163,6 +163,35 @@ describe("CLI verbs: show / owed / feedback", () => {
     });
   }
 
+  test("a hidden body is shown as a state with the flag for the CLI, and a failure reads as what failed and what to try", async () => {
+    const c = new Client(sock);
+    const a = uniq("cv-ha");
+    const b = uniq("cv-hb");
+    await c.register(a, { sessionId: uniq("sid"), cwd: "/a" });
+    await c.register(b, { sessionId: uniq("sid"), cwd: "/b" });
+    const sent = await c.send({ from: a, to: b, kind: "inform", body: "private words" });
+    expect(await run(["show", sent.msgId], { socketPath: sock })).toBe(0);
+    const shown = lines.join("\n");
+    expect(shown).toContain("hidden · --operator");
+    expect(shown).not.toContain("run with");
+    // the machine shape keeps its flag, so agents that read bodyHidden still can
+    lines = [];
+    expect(await run(["show", sent.msgId, "--json"], { socketPath: sock })).toBe(0);
+    expect(JSON.parse(lines.join("\n")).message.bodyHidden).toBe(true);
+
+    expect(await run(["show", "msg-nope"], { socketPath: sock })).toBe(1);
+    const failure = errs.at(-1)!;
+    expect(failure).toBe("no message msg-nope · try: claude-ipc help show");
+    expect(failure).not.toContain("not_found");
+  });
+
+  test("count on an unknown name points at finding it, not at registering the typo", async () => {
+    expect(await run(["count", "nosuchalias-zz"], { socketPath: sock })).toBe(4);
+    const text = errs.join("\n");
+    expect(text).toContain("claude-ipc who nosuchalias-zz");
+    expect(text).not.toContain("claude-ipc register");
+  });
+
   test("compose asks on stderr, shows what it will send, and sends only on a yes", async () => {
     const c = new Client(sock);
     const me = uniq("cv-cm");
