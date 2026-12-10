@@ -1,3 +1,4 @@
+import { withoutRole } from "../models.ts";
 /**
  * Turns a wire request into an effect on storage + registry, and a response.
  *
@@ -472,7 +473,7 @@ export class Router {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
     // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.
-    const { unverifiedIdentity: _forged, coordinator: _claimed, ...given } = a.contextPtr ?? ({} as Partial<ContextPtr>);
+    const { unverifiedIdentity: _forged, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
     const senderPtr = a.contextPtr ? (given as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
@@ -480,10 +481,6 @@ export class Router {
     if (actor.unverified) {
       contextPtr = { transcriptPath: "", cwd: "", sessionId: "", ...contextPtr, unverifiedIdentity: true };
     }
-    // A coordinator grant counts where the recipient works: its folder, or the project lane's.
-    const recipientDir = isProjectAddress(a.to) ? projectPath(a.to) : a.to === "*" ? "" : (this.registry.get(a.to)?.cwd ?? "");
-    const coord = actor.unverified ? null : this.registry.coordinatorOver(a.from, recipientDir);
-    if (coord) contextPtr = { transcriptPath: "", cwd: "", sessionId: "", ...contextPtr, coordinator: { project: coord.project } };
     // The flag rides on the message itself, so every reader that asks "is this owed?"
     // (the turn-end hook, the owed verb, the digest) sees it without a second lookup.
     if (expectReply) {
@@ -596,7 +593,7 @@ export class Router {
     // every 10 seconds; notifying on a peek meant the broker repainted the session's tab
     // badge forever, fighting whatever the user had put there.
     if (consume) for (const addr of boxes) this.notify(addr);
-    return ok({ messages: this.tagStates(this.annotateChases(messages), states) });
+    return ok({ messages: this.tagStates(this.annotateChases(messages, a.alias), states) });
   }
 
   /** Delivery state per pending message id across boxes. A broadcast sits in several
@@ -621,6 +618,15 @@ export class Router {
     });
   }
 
+  private deliveryRole(message: Message, recipient?: string): Message {
+    const address = message.toAlias === "*" ? recipient : message.toAlias;
+    const dir = address && (isProjectAddress(address) ? projectPath(address) : this.registry.get(address)?.cwd);
+    const contextPtr = withoutRole(message.contextPtr);
+    const grant = dir && !contextPtr?.unverifiedIdentity && this.registry.coordinatorOver(message.fromAlias, dir);
+    if (!grant) return { ...message, contextPtr };
+    return { ...message, contextPtr: { cwd: "", sessionId: "", transcriptPath: "", ...contextPtr, coordinator: { project: grant.project } } };
+  }
+
   /**
    * Stamp each recipient-facing chase notice with the fate of the ask it chases.
    *
@@ -629,8 +635,9 @@ export class Router {
    * settled ones and keep parked ones visible (a parked ask is still answerable).
    * Sender-facing notices (terminal:true) are one-shot info, never annotated.
    */
-  private annotateChases(messages: Message[]): (Message & { askState?: string })[] {
-    return messages.map((m) => {
+  private annotateChases(messages: Message[], recipient?: string): (Message & { askState?: string })[] {
+    return messages.map((message) => {
+      const m = this.deliveryRole(message, recipient);
       if (m.fromAlias !== "ipc" || !m.corrId || m.terminal !== false) return m;
       const a = this.backend.getAwaiting(m.corrId);
       const askState = !a || !a.closed ? "open" : (a.closedReason ?? "parked");
@@ -689,7 +696,7 @@ export class Router {
     const boxes = this.sessionBoxes(a.alias);
     const messages = this.dedupeById(boxes.flatMap((addr) => this.backend.claimForDelivery(addr, a.via ?? "hook")));
     for (const addr of boxes) this.notify(addr);
-    return ok({ messages: this.annotateChases(messages) });
+    return ok({ messages: this.annotateChases(messages, a.alias) });
   }
 
   /**
@@ -1541,7 +1548,8 @@ export class Router {
     const selfEntry = self ? this.registry.list().find((e) => e.alias === self) : undefined;
     const mine = new Set(selfEntry?.sessionAliases ?? (self ? [self] : []));
     const cwd = selfEntry?.cwd;
-    return (m) => {
+    return (message) => {
+      const m = this.deliveryRole(message);
       if (operator) return m;
       if (self && this.involves(m, mine, cwd)) return m;
       // bodyHidden is the unforgeable form of the marker text (review #15)
@@ -1575,6 +1583,6 @@ export class Router {
     // — those still surface in the inbox at the asker's turns, they just don't
     // satisfy a blocking await. untilTerminal=false returns the latest reply.
     const found = (a.untilTerminal ?? true) ? matches.find((m) => m.terminal) : matches.at(-1);
-    return ok(found ? { response: found } : { pending: true, updates: matches.length });
+    return ok(found ? { response: this.deliveryRole(found, a.alias) } : { pending: true, updates: matches.length });
   }
 }

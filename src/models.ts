@@ -49,6 +49,13 @@ export interface ContextPtr {
   coordinator?: { project: string };
 }
 
+/** Role and tier are assigned at read time. Discard any cached or caller-supplied values. */
+export function withoutRole(ptr: (ContextPtr & { tier?: unknown }) | null | undefined): ContextPtr | null {
+  if (!ptr) return null;
+  const { coordinator, tier, ...context } = ptr;
+  return context;
+}
+
 /** A signed owner card forwarded by a peer, plus the id of the message it was copied from. */
 export interface RelayedCard {
   card: OwnerCard;

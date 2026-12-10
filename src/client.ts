@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clearAliasEverywhere, clearAliasForSession } from "./aliasStore.ts";
 import { config } from "./config.ts";
-import { makeMessage, type ContextPtr } from "./models.ts";
+import { makeMessage, withoutRole, type Message, type ContextPtr } from "./models.ts";
 import { encodeFrame, FrameDecoder, PROTOCOL_VERSION, type Op, type Request, type Response } from "./protocol.ts";
 import { SqliteBackend } from "./storage/sqliteBackend.ts";
 
@@ -252,17 +252,18 @@ export class Client {
             body: args.body ?? "",
             conversationId: args.conversationId ?? null,
             ttlS: args.ttlS ?? null,
-            contextPtr: args.contextPtr ?? null, // an owner quote must survive a broker outage too
+            contextPtr: withoutRole(args.contextPtr), // an owner quote must survive a broker outage too
           }),
         );
         if (args.to !== "*") db.enqueue(id, args.to);
         return { msgId: id, recipients: args.to === "*" ? [] : [args.to], daemonDown: true };
       }
+      const offlineMessage = (m: Message) => ({ ...m, contextPtr: withoutRole(m.contextPtr) });
       if (op === "check") {
-        return { messages: db.pending(args.alias, { consume: args.consume ?? false }), daemonDown: true };
+        return { messages: db.pending(args.alias, { consume: args.consume ?? false }).map(offlineMessage), daemonDown: true };
       }
       if (op === "deliver") {
-        return { messages: db.claimForDelivery(args.alias, args.via ?? "hook"), daemonDown: true };
+        return { messages: db.claimForDelivery(args.alias, args.via ?? "hook").map(offlineMessage), daemonDown: true };
       }
       throw new Error(`broker down; "${op}" is unavailable in degraded mode`);
     } finally {

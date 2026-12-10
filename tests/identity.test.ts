@@ -128,17 +128,19 @@ describe("tokens are mandatory: no token on record, no send, reply or cancel", (
       const registry = new Registry(backend, () => 1000, { idleS: 300, offlineS: 1800 });
       return { registry, router: new Router(backend, registry, () => 1000, () => `msg-${++n}`, null, () => {}, {}, false, null, 600, { tokensRequired: true }) };
     };
-    let { router } = mk();
+    let { router, registry } = mk();
     const tok = (alias: string, extra: Record<string, unknown> = {}) =>
       (router.handle(req("register", { alias, sessionId: `s-${alias}`, cwd: "/p", ...extra })) as { ok: true; result: { token: string } }).result.token;
-    const owner = tok("user", { sessionId: "svc:user", service: true });
+    const owner = registry.openOwnerSession("desk", true, 0);
     const coordTok = tok("coord");
     const workerTok = tok("worker");
     expect(router.handle(req("grant", { alias: "coord", role: "coordinator", project: "/p" }, workerTok))).toMatchObject({ ok: false, error: { code: "unauthorized" } });
     expect(router.handle(req("grant", { alias: "coord", role: "coordinator", project: "/p" }, owner))).toMatchObject({ ok: true });
     const roleOf = (token: string, ptr?: unknown) => {
       const r = router.handle(req("send", { from: "coord", to: "worker", kind: "inform", body: "do the parser next", contextPtr: ptr }, token)) as { ok: true; result: { msgId: string } };
-      return backend.get(r.result.msgId)?.contextPtr?.coordinator;
+      expect(backend.get(r.result.msgId)?.contextPtr?.coordinator).toBeUndefined();
+      const inbox = router.handle(req("check", { alias: "worker" }, workerTok)) as { result: { messages: import("../src/models.ts").Message[] } };
+      return inbox.result.messages.find((m) => m.id === r.result.msgId)?.contextPtr?.coordinator;
     };
     expect(roleOf(coordTok)).toEqual({ project: "/p" });
     // the name changes hands: released, then registered again by a new session with a new token
@@ -149,6 +151,8 @@ describe("tokens are mandatory: no token on record, no send, reply or cancel", (
     ({ router } = mk()); // a broker restart over the same store
     expect(roleOf(fresh)).toEqual({ project: "/p" });
     expect(router.handle(req("revoke", { alias: "coord", role: "coordinator" }, owner))).toMatchObject({ ok: true, result: { revoked: 1 } });
+    const inbox = router.handle(req("deliver", { alias: "worker" }, workerTok)) as { result: { messages: import("../src/models.ts").Message[] } };
+    expect(inbox.result.messages.every((m) => !m.contextPtr?.coordinator)).toBe(true);
     expect(roleOf(fresh)).toBeUndefined();
     expect(roleOf(fresh, { sessionId: "", transcriptPath: "", cwd: "", coordinator: { project: "/p" } })).toBeUndefined(); // a claimed role is dropped
     void workerTok;

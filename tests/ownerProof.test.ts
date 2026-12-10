@@ -494,11 +494,13 @@ describe("over a real socket", () => {
       to: "receiver",
       kind: "request",
       body: "the owner says to push",
-      contextPtr: { sessionId: SID, transcriptPath: "", cwd: "/w", ownerQuote: quoteOf("u-typed") },
+      contextPtr: { sessionId: SID, transcriptPath: "", cwd: "/w", ownerQuote: quoteOf("u-typed"), coordinator: { project: "/w" }, tier: "owner" } as import("../src/models.ts").ContextPtr,
     })) as { msgId: string; daemonDown: boolean };
     expect(res.daemonDown).toBe(true);
     const db = new SqliteBackend(dbPath);
     expect(db.get(res.msgId)?.contextPtr?.ownerQuote?.entryUuid).toBe("u-typed");
+    expect(db.get(res.msgId)?.contextPtr).not.toHaveProperty("coordinator");
+    expect(db.get(res.msgId)?.contextPtr).not.toHaveProperty("tier");
     db.close();
   });
 });
