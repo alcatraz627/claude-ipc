@@ -382,11 +382,22 @@ describe("over a real socket", () => {
     expect(formatMessages(box.messages, "receiver")).toContain("owner's words, excerpt");
   });
 
+  test("transcript proof requires the invoking session to own the sender", async () => {
+    for (const proof of [["--for-owner"], ["--quote", WORDS]]) {
+      for (const sid of [undefined, "unregistered-fixture"]) {
+        setSession(sid, "sender");
+        expect(await cli(["send", "--from", "sender", "--to", "receiver", ...proof, "fixture"])).toBe(2);
+        expect(errs.at(-1)).toContain("invoking session");
+      }
+    }
+    expect(((await client.check("receiver")) as { messages: unknown[] }).messages).toHaveLength(0);
+  });
+
   test("send --for-owner attaches the owner's latest turn whole, and the receiver sees it verified", async () => {
     const said = "tell receiver to use the second trace... the first one is stale";
     writeTranscript("sid-relay", [line("r1", { ...human, ...msg("an older ask about something else entirely") }), line("r2", { ...human, ...msg(said) })]);
     await client.register("sender", { sessionId: "sid-relay", cwd: "/w" });
-    setSession("different-shell", "sender");
+    setSession("sid-relay", "sender");
     expect(await cli(["send", "--to", "receiver", "--for-owner", "Passing on what our user just asked"])).toBe(0);
     const box = (await client.check("receiver")) as { messages: Parameters<typeof formatMessages>[0] };
     expect(box.messages[0]!.contextPtr?.ownerQuote).toEqual({ words: said, sessionId: "sid-relay", entryUuid: "r2" });

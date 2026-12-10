@@ -724,9 +724,9 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
         let quoteSession: string | undefined;
         if (flags["for-owner"] === true || flags.quote !== undefined) {
           const { peers } = await client.list() as { peers: RegistryEntry[] };
-          quoteSession = peers.find((peer) => peer.alias === from)?.sessionId;
-          if (!quoteSession) {
-            console.error("Register the sender before attaching a transcript quote. NOTHING WAS SENT.");
+          quoteSession = process.env.CLAUDE_CODE_SESSION_ID;
+          if (!quoteSession || peers.find((peer) => peer.alias === from)?.sessionId !== quoteSession) {
+            console.error("A transcript quote requires a sender registered to the invoking session. NOTHING WAS SENT.");
             return 2;
           }
         }
