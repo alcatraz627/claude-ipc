@@ -6,11 +6,22 @@
  * frame across chunks or pack several into one.
  */
 
+import type { Message } from "./models.ts";
+
 export const PROTOCOL_VERSION = 1;
 // The hub-digest contract version (docs/contracts/hub-digest.md) — additive-only
 // after v1; every digest/asks response carries it beside PROTOCOL_VERSION.
 export const HUB_CONTRACT_VERSION = 1;
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024; // guard against a runaway frame
+
+/** Reserve room for the pagination metadata and the longest pending delivery state. */
+export const PAGE_ENVELOPE_BYTES = Buffer.byteLength(JSON.stringify({
+  ok: true, result: { messages: [], more: true, remaining: Number.MAX_SAFE_INTEGER },
+}));
+
+export function fitsDelivery(row: Message): boolean {
+  return PAGE_ENVELOPE_BYTES + Buffer.byteLength(JSON.stringify({ ...row, deliveryState: "delivered" })) <= MAX_FRAME_BYTES;
+}
 
 export type Op =
   | "seat_open"

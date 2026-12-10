@@ -64,6 +64,9 @@ export interface Trust {
 }
 
 interface Inspectable {
+  kind?: string;
+  toAlias?: string;
+  readerSessionId?: string;
   fromAlias: string;
   body: string;
   conversationId?: string | null;
@@ -151,6 +154,22 @@ function relayedQuoteVerdict(m: Inspectable, proof: Extract<ProofResult, { ok: t
   };
 }
 
+/** A correlated owner answer is signed for an alias, but belongs to the session that asked. */
+export function checkDirectCard(m: Inspectable, card: OwnerCard): CardCheck {
+  if (m.fromAlias !== USER_SENTINEL) {
+    return { ok: false, code: "wrong_sender", detail: "a signed card only counts when it comes from the owner's own mailbox" };
+  }
+  const answer = card.verb === "answer" && (m.kind === "response" || m.contextPtr?.askerSession !== undefined);
+  if (answer && (!m.readerSessionId || m.readerSessionId !== m.contextPtr?.askerSession)) {
+    return { ok: false, code: "other_session", detail: "this answer cannot be tied to a question from this session" };
+  }
+  return verifyOwnerCard(card, {
+    body: m.body, self: (answer ? m.toAlias : m.self) ?? "", cwd: m.cwd ?? process.cwd(),
+    cardParent: m.contextPtr?.cardParent, conversationId: m.conversationId,
+    keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000),
+  });
+}
+
 /**
  * What the attached proof shows, or null when there is none.
  *
@@ -162,10 +181,7 @@ export function authorityVerdict(m: Inspectable, root: string = config.transcrip
   const card = m.contextPtr?.card;
   // A signature is checked whenever one is present, so a forged one is called out and not waved through.
   if (card?.sig) {
-    const check: CardCheck =
-      m.fromAlias === USER_SENTINEL
-        ? verifyOwnerCard(card, { body: m.body, self: m.self ?? "", cwd: m.cwd ?? process.cwd(), cardParent: m.contextPtr?.cardParent, conversationId: m.conversationId, keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) })
-        : { ok: false, code: "wrong_sender", detail: "a signed card only counts when it comes from the owner's own mailbox" };
+    const check = checkDirectCard(m, card);
     if (check.ok) {
       return {
         tag: OWNER_CARD_VERIFIED,

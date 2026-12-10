@@ -10,6 +10,7 @@ import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { run } from "../src/cli.ts";
+import { makeMessage } from "../src/models.ts";
 import { encodeFrame, MAX_FRAME_BYTES, type Request, type Response } from "../src/protocol.ts";
 import { request } from "../src/client.ts";
 import type { StorageBackend } from "../src/storage/base.ts";
@@ -33,6 +34,14 @@ function suite(name: string, make: () => StorageBackend): void {
     const send = (body: string): string => {
       const r = okOf(call("send", { from: "sender", to: "me", kind: "inform", body }, "sender"));
       return (r.id ?? r.msgId) as string;
+    };
+
+    const enqueueLegacyOversize = (destination: string): string => {
+      const id = `legacy-${++idn}`;
+      backend.append(makeMessage({ id, kind: "inform", fromAlias: "sender", toAlias: destination, ts: 1000,
+        body: "x".repeat(MAX_FRAME_BYTES) }));
+      backend.enqueue(id, destination);
+      return id;
     };
 
     beforeEach(() => {
@@ -71,7 +80,7 @@ function suite(name: string, make: () => StorageBackend): void {
     });
 
     test("a single unframeable row stays queued while smaller mail reaches the recipient", () => {
-      const large = send("x".repeat(MAX_FRAME_BYTES));
+      const large = enqueueLegacyOversize("me");
       const small = send("fits");
       const deliver = () => call("deliver", { alias: "me" }, "me");
       expect((okOf(deliver()).messages as Row[]).map(row => row.id)).toEqual([small]);
@@ -83,9 +92,9 @@ function suite(name: string, make: () => StorageBackend): void {
       for (const destination of ["me", "proj:/w"]) {
         const args = destination === "me" ? { alias: "me" } : { project: "/w" };
         const consume = () => call("check", { ...args, consume: true }, "me");
-        const ids = [MAX_FRAME_BYTES, MAX_FRAME_BYTES / 2, MAX_FRAME_BYTES / 2].map(length =>
-          okOf(call("send", { from: "sender", to: destination, kind: "inform", body: "x".repeat(length) }, "sender")).msgId as string,
-        );
+        const ids = [enqueueLegacyOversize(destination), ...[1, 2].map(() =>
+          okOf(call("send", { from: "sender", to: destination, kind: "inform", body: "x".repeat(MAX_FRAME_BYTES / 2) }, "sender")).msgId as string,
+        )];
         for (const id of ids.slice(1)) {
           const page = consume();
           expect(encodeFrame(page).byteLength).toBeLessThanOrEqual(MAX_FRAME_BYTES + 4);

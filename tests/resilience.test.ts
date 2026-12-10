@@ -1,5 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { rmSync } from "node:fs";
+import { MAX_FRAME_BYTES } from "../src/protocol.ts";
 import { makeMessage } from "../src/models.ts";
 import { SqliteBackend } from "../src/storage/sqliteBackend.ts";
 import { Registry } from "../src/broker/registry.ts";
@@ -38,6 +39,7 @@ describe("resilience", () => {
 
     let b = brokerOn(db, sock);
     const online = new Client(sock);
+    await online.register("alice", { sessionId: "sA", cwd: "/a" });
     await online.register("bob", { sessionId: "sB", cwd: "/b" });
     await online.send({ from: "alice", to: "bob", kind: "inform", body: "before-crash" });
     b.handle.stop();
@@ -45,6 +47,8 @@ describe("resilience", () => {
 
     // broker down — the degraded client appends straight to the DB
     const degraded = new Client(sock, { dbPath: db });
+    await expect(degraded.send({ from: "alice", to: "bob", kind: "inform", body: "x".repeat(MAX_FRAME_BYTES) }))
+      .rejects.toMatchObject({ code: "oversize" });
     const r = await degraded.send({ from: "alice", to: "bob", kind: "inform", body: "during-outage" });
     expect(r.daemonDown).toBe(true);
 

@@ -15,8 +15,8 @@ export async function main(): Promise<void> {
   const input = await readHookInput();
   try {
     const client = new Client(config.socketPath);
-    const ctx = await deliverContext(client, aliasFor(input), "hook", input.cwd ?? process.cwd());
-    if (ctx) emitContext("PostToolUse", ctx);
+    const ctx = await deliverContext(client, aliasFor(input), "hook", input.cwd ?? process.cwd(), input.session_id);
+    if (ctx) await emitContext("PostToolUse", ctx.text, ctx);
   } catch {
     // never cost a tool call: the next prompt or turn end delivers the mail instead
   }

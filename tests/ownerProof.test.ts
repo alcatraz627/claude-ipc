@@ -21,6 +21,7 @@ import { config } from "../src/config.ts";
 import { releaseSessionAliases } from "../src/hooks/sessionEnd.ts";
 import { formatMessages } from "../src/hooks/shared.ts";
 import { findOwnerQuote, normalizeWords, ownerTypedText, verifyOwnerQuote } from "../src/ownerProof.ts";
+import { MAX_FRAME_BYTES } from "../src/protocol.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 import { SqliteBackend } from "../src/storage/sqliteBackend.ts";
 
@@ -646,6 +647,30 @@ describe("the owner's words passed on hop by hop", () => {
           expect(await sendAs(hops[i - 1]!, ["--to", hops[i]!, "--relay", `msg-${i}`, `${hops[i - 1]} passing it on`])).toBe(0);
         }
       };
+
+      test("a broadcast quote can be relayed only by a recorded recipient", async () => {
+        await join_("origin", "b");
+        expect(await sendAs("origin", ["--to", "*", "--for-owner", "For everyone"])).toBe(0);
+        await join_("later", "c");
+        await expect(client.send({ from: "later", to: "c", kind: "inform", body: "late",
+          contextPtr: { sessionId: sessionOf("later"), cwd: "/w", transcriptPath: "", relayOf: "msg-1" } }))
+          .rejects.toThrow("did not receive");
+        expect(await sendAs("b", ["--to", "c", "--relay", "msg-1", "received"])).toBe(0);
+        expect((await inbox("c"))[0]?.contextPtr?.relayChain).toEqual([{ from: "origin", msgId: "msg-1" }]);
+      });
+
+      test("an oversized final relay frame leaves no message or obligation", async () => {
+        await join_("origin", "b", "c");
+        const { msgId } = await client.send({ from: "origin", to: "b", kind: "inform", body: "report",
+          contextPtr: { sessionId: sessionOf("origin"), cwd: "/w", transcriptPath: "",
+            ownerQuote: { sessionId: sessionOf("origin"), words: "w".repeat(8192), entryUuid: "r1" } } });
+        const body = "x".repeat(MAX_FRAME_BYTES - 4096);
+        await expect(client.send({ from: "b", to: "c", kind: "query", body,
+          contextPtr: { sessionId: sessionOf("b"), cwd: "/w", transcriptPath: "", relayOf: msgId } }))
+          .rejects.toMatchObject({ code: "oversize" });
+        expect(await inbox("c")).toEqual([]);
+        expect((await client.history({ peer: "c" })).messages).toEqual([]);
+      });
 
       test("two hops: the receiver sees the owner's words verified from the original transcript, and the relayer's note apart", async () => {
         await join_("origin", "b", "c");

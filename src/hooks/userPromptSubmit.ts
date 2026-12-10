@@ -57,15 +57,15 @@ export async function main(): Promise<void> {
     const cwd = input.cwd ?? process.cwd();
     const parts: string[] = [];
     const self = aliasFor(input);
-    const ctx = await deliverContext(client, self, "hook", cwd);
-    if (ctx) parts.push(ctx);
+    const ctx = await deliverContext(client, self, "hook", cwd, input.session_id);
+    if (ctx) parts.push(ctx.text);
     try {
       const note = await bootOnce(client, input, self, cwd);
       if (note) parts.push(note);
     } catch {
       // advisory only — a down broker or unwritable marker never costs the turn
     }
-    if (parts.length) emitContext("UserPromptSubmit", parts.join("\n\n"));
+    if (parts.length) await emitContext("UserPromptSubmit", parts.join("\n\n"), ctx);
   } catch (e) {
     // Never block the turn — but log to stderr (the hook debug log, not the
     // turn output) so a broker-up-but-buggy deliver isn't invisible (NFR5).

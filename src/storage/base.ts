@@ -108,3 +108,7 @@ export interface StorageBackend {
 
 /** Delivery states that still count as actionable in a recipient's inbox. */
 export const PENDING_STATES = ["queued", "delivered", "surfaced"] as const;
+
+export function isPendingDelivery(state: Delivery["state"]): boolean {
+  return (PENDING_STATES as readonly string[]).includes(state);
+}

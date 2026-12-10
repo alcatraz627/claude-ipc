@@ -84,6 +84,13 @@ for (const [name, make] of [
       expect(inbox[0]!.contextPtr).toBeNull();
     });
 
+    test("a question in a wake notice never opens an obligation", async () => {
+      const s = await client.send({ from: "alice", to: "bob", kind: "inform", body: "What changed? Report ready.", wake: true });
+      expect(s.owed).toBe(false);
+      expect((await client.status(s.msgId, "alice")).awaiting).toBeNull();
+      expect(owesReply((await client.check("bob")).messages[0])).toBe(false);
+    });
+
     test("with the flag, an inform that holds no question is owed and chased on the default clock", async () => {
       const s = await client.send({ from: "alice", to: "bob", kind: "inform", body: PLAIN, expectReply: true });
       expect(s.owed).toBe(true);

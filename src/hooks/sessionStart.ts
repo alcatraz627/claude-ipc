@@ -91,9 +91,9 @@ export async function main(): Promise<void> {
   // Drain the offline backlog independently: degraded mode reads it from SQLite,
   // so a session started while the broker is down still receives its queued notes.
   // Skipped when the alias is owned by another session — never drain their mailbox.
-  let backlog: string | null = null;
+  let backlog: Awaited<ReturnType<typeof deliverContext>> = null;
   try {
-    if (!refusal) backlog = await deliverContext(client, alias, "resume", input.cwd ?? process.cwd());
+    if (!refusal) backlog = await deliverContext(client, alias, "resume", cwd, input.session_id);
   } catch (e) {
     // Don't block startup — but log to stderr so a buggy drain (broker up) is
     // visible in the hook debug log rather than silently dropping the backlog.
@@ -146,8 +146,8 @@ export async function main(): Promise<void> {
     // broker down — orphan surfacing is best-effort
   }
 
-  const parts = [digest, refusal, backlog, orphanNote].filter((p): p is string => p !== null);
-  if (parts.length) emitContext("SessionStart", parts.join("\n\n"));
+  const parts = [digest, refusal, backlog?.text ?? null, orphanNote].filter((p): p is string => p !== null);
+  if (parts.length) await emitContext("SessionStart", parts.join("\n\n"), backlog);
 }
 
 if (import.meta.main) void main();

@@ -240,7 +240,7 @@ describe("signed replies through the broker socket", () => {
         (alias) => wakes.push(alias), {}, false, null, 600, OWNER_CHECK);
       const sock = join(dir, `answers-${store}.sock`);
       broker = startBroker({ router, socketPath: sock });
-      client = new Client(sock, undefined, join(dir, `answer-tokens-${store}`));
+      client = new Client(sock, undefined, join(dir, `reader-${store}`, "tokens"));
     };
     const close = () => { broker.stop(); backend.close(); };
     const answer = (over: Partial<OwnerCard> = {}) =>
@@ -272,7 +272,7 @@ describe("signed replies through the broker socket", () => {
         expect(messages).toHaveLength(1);
         expect(messages[0]).toMatchObject({ kind: "response", corrId, conversationId: "review-thread",
           terminal: true, contextPtr: { card: c, cardParent: { id: corrId, conversationId: "review-thread" } } });
-        const frame = formatMessages(messages, "me", "/work/alpha");
+        const frame = formatMessages(messages, "me", "/work/alpha", "sid-me");
         expect(frame).toContain(`⟨response from user · owner, verified · signed card · re ${corrId}⟩`);
         expect(frame).toContain(`Parent ${corrId}: Approve ‹draft› ‹one›?`);
         expect(frame).not.toContain("Private second line");
@@ -336,6 +336,23 @@ describe("signed replies through the broker socket", () => {
         expect((await client.status(corrId, "me")).awaiting.state).toBe("open");
       });
 
+      test("an inherited signed answer stays unverified in the new reader's hook", async () => {
+        await reply(answer());
+        await client.register("successor", { sessionId: "sid-new", cwd: "/work/alpha" });
+        await client.register("me", { sessionId: "sid-new", cwd: "/work/alpha", takeover: true }, "successor");
+        const proc = Bun.spawn(["bun", "run", join(import.meta.dir, "../src/hooks/postToolUse.ts")], {
+          env: { ...process.env, CLAUDE_IPC_HOME: join(dir, `reader-${store}`), CLAUDE_IPC_SOCKET: broker.socketPath,
+            CLAUDE_IPC_ALIAS: "successor", CLAUDE_IPC_OWNER_KEYS: keys },
+          stdin: new TextEncoder().encode(JSON.stringify({ session_id: "sid-new", cwd: "/work/alpha", hook_event_name: "PostToolUse" })),
+          stdout: "pipe",
+        });
+        const output = await new Response(proc.stdout).text();
+        expect(await proc.exited).toBe(0);
+        expect(output).toContain(`re ${corrId}⟩ Approve`);
+        expect(output).not.toContain("owner, verified");
+        expect(output).toContain("unverified");
+      });
+
       test("only a signed terminal flag settles the ask", async () => {
         // Signed before the flag existed: still the owner's words, but never closing.
         const legacy = answer({ terminal: undefined, nonce: "legacy" });
@@ -354,7 +371,7 @@ describe("signed replies through the broker socket", () => {
       });
 
       test("an answer too large to deliver is refused and leaves the ask open", async () => {
-        const { msgId } = await client.send({ from: "me", to: "user", kind: "query", body: "Q".repeat(MAX_FRAME_BYTES - 400) });
+        const { msgId } = await client.send({ from: "me", to: "user", kind: "query", body: "Q".repeat(MAX_FRAME_BYTES - 650) });
         const big = card({ verb: "answer", parent: msgId, nonce: "big", text: "Approve", terminal: true });
         await expect(client.reply({ corrId: msgId, from: "user", body: "Approve", contextPtr: ptr(big) }))
           .rejects.toMatchObject({ code: "oversize" });
@@ -365,7 +382,7 @@ describe("signed replies through the broker socket", () => {
       test("a signed answer verifies when the asker reads it under a sibling name", async () => {
         await client.register("me-sibling", { sessionId: "sid-me", cwd: "/work/alpha" });
         await reply(answer());
-        const frame = await deliverContext(client, "me-sibling", "hook");
+        const frame = (await deliverContext(client, "me-sibling", "hook", "/work/alpha", "sid-me"))?.text;
         expect(frame).toContain(`⟨response from user · owner, verified · signed card · re ${corrId}⟩`);
       });
     });
@@ -438,7 +455,8 @@ describe("a card survives the trip through the broker", () => {
         await client.send({ from: "user", to: "me", kind: "inform", body: answer.text, contextPtr: ptr(answer) });
         const answered = (await client.check("me")).messages.at(-1);
         expect(answered.conversationId).toBe(question.conversationId);
-        expect(formatMessages([answered], "me")).toContain(`Parent ${question.msgId}: Which draft should I review?`);
+        expect(formatMessages([answered], "me", "/work/alpha", "sid-successor")).not.toContain("owner, verified");
+        expect(formatMessages([answered], "me", "/work/alpha", "sid-me")).toContain(`Parent ${question.msgId}: Which draft should I review?`);
         expect(authorityVerdict({ fromAlias: got.fromAlias, body: got.body, contextPtr: got.contextPtr, self: "me" })?.tag).toBe("owner card verified");
       } finally {
         broker.stop?.();

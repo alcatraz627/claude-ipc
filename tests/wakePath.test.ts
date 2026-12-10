@@ -155,7 +155,7 @@ describe("the wake path wakes an idle session", () => {
       await client.reply({ from: "user", corrId: msgId, body: card.text, contextPtr: { card } });
       expect(await waitForWake(watcher, /Approve the draft\./)).toContain("user");
       expect((await client.status(msgId, "bob")).awaiting.state).toBe("responded");
-      const frame = formatMessages((await client.check("bob")).messages, "bob", "/w");
+      const frame = formatMessages((await client.check("bob")).messages, "bob", "/w", "s-bob");
       expect(frame).toContain("owner, verified · signed card");
       expect(frame).toContain(`Parent ${msgId}: Approve the draft?`);
     } finally {

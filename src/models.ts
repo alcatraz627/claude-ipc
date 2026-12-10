@@ -70,10 +70,15 @@ export function withoutRole(ptr: (ContextPtr & { tier?: unknown }) | null | unde
   return context;
 }
 
-export function deliveryContext(message: Message): ContextPtr | null {
+export function deliveryContext(message: Message, coordinatorProject?: string): ContextPtr | null {
   const ptr = withoutRole(message.contextPtr);
-  if (message.fromAlias === "ipc" || message.senderAuthenticated === true) return ptr;
-  return { cwd: "", sessionId: "", transcriptPath: "", ...ptr, unverifiedIdentity: true };
+  if (message.fromAlias !== "ipc" && message.senderAuthenticated !== true) {
+    return { cwd: "", sessionId: "", transcriptPath: "", ...ptr, unverifiedIdentity: true };
+  }
+  if (coordinatorProject && !ptr?.unverifiedIdentity) {
+    return { cwd: "", sessionId: "", transcriptPath: "", ...ptr, coordinator: { project: coordinatorProject } };
+  }
+  return ptr;
 }
 
 /** One earlier leg of a relayed owner quote: a message that carried it, and the session that sent that message. */

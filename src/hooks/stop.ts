@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "../client.ts";
 import { config } from "../config.ts";
+import { isProjectAddress, projectPath, withinProject } from "../projectAddress.ts";
 import { owesReply } from "../owed.ts";
 import { aliasFor, emitContext, readHookInput } from "./shared.ts";
 
@@ -24,6 +25,7 @@ interface Ask {
   body: string;
   ts?: number;
   toAlias?: string;
+  deliveryState?: string;
   replyByS?: number | null;
   contextPtr?: { sessionId?: string; wake?: boolean } | null;
 }
@@ -75,16 +77,18 @@ function markBlocked(id: string): boolean {
 const preview = (body: string): string => (body.length > 140 ? `${body.slice(0, 140)}…` : body);
 
 /** A notice its sender asked to wake the session: nothing is owed, but it should be seen. */
-const wantsWake = (m: Ask): boolean => m.kind === "inform" && m.contextPtr?.wake === true;
+const wantsWake = (m: Ask): boolean => m.kind === "inform" && m.contextPtr?.wake === true && (!m.toAlias?.startsWith("proj:") || !m.deliveryState || m.deliveryState === "queued");
 
 /** The one-time turn-end block: name the sender, the ask, and how to answer it. */
 function blockReason(fresh: Ask[], self: string): string {
   const m = (fresh.find((x) => owesReply(x)) ?? fresh[0]) as Ask;
   const more = fresh.length > 1 ? ` (+${fresh.length - 1} more waiting)` : "";
   if (!owesReply(m)) {
+    const mailbox = m.toAlias && isProjectAddress(m.toAlias)
+      ? `--project '${projectPath(m.toAlias).replaceAll("'", "'\\''")}'` : self;
     return (
       `${m.fromAlias} sent you a notice meant to wake you${more}: "${preview(m.body)}" (${m.id}). ` +
-      `Read it with: claude-ipc inbox ${self}; end it with: claude-ipc done ${m.id}. ` +
+      `Read it with: claude-ipc inbox ${mailbox}; end it with: claude-ipc done ${m.id}. ` +
       `This turn-end reminder fires once for this message.`
     );
   }
@@ -195,7 +199,8 @@ export async function main(): Promise<void> {
     // first consumes the ask for the whole project. Peek is non-consuming.
     try {
       const cwd = input.cwd ?? process.cwd();
-      pending.push(...(((await client.checkProject(cwd, false, alias)).messages ?? []) as Ask[]));
+      const projectMail = ((await client.checkProject(cwd, false, alias)).messages ?? []) as Ask[];
+      pending.push(...projectMail.filter(m => !m.contextPtr?.wake || (!!m.toAlias && withinProject(cwd, projectPath(m.toAlias)))));
     } catch {
       // project peek is best-effort; session mail already covered above
     }
@@ -217,8 +222,8 @@ export async function main(): Promise<void> {
       const backlog = decideBacklog(pending, alias, Math.floor(Date.now() / 1000));
       const claim = backlog ? claimBacklogNudge(input.session_id ?? alias) : "already";
       if (backlog && claim === "claimed") process.stdout.write(JSON.stringify({ decision: "block", reason: backlog }));
-      else if (backlog && claim === "unwritable") emitContext("Stop", backlog);
-      else if (out.kind === "context") emitContext("Stop", out.text);
+      else if (backlog && claim === "unwritable") await emitContext("Stop", backlog);
+      else if (out.kind === "context") await emitContext("Stop", out.text);
     }
   } catch {
     // broker down or check failed — never block the turn

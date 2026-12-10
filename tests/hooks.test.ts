@@ -29,12 +29,12 @@ describe("hooks — proactive delivery", () => {
   test("UserPromptSubmit delivery injects queued messages once (idempotent)", async () => {
     await client.send({ from: "alice", to: "bob", kind: "query", body: "base url?" });
     const ctx1 = await deliverContext(client, "bob", "hook");
-    expect(ctx1).toContain("base url?");
+    expect(ctx1?.text).toContain("base url?");
     // The command is printed ready to run, with the recipient's OWN alias filled in.
     // It used to name an MCP tool that is registered in no session — an instruction
     // the recipient could not carry out.
-    expect(ctx1).toContain("claude-ipc reply");
-    expect(ctx1).toContain("--from bob");
+    expect(ctx1?.text).toContain("claude-ipc reply");
+    expect(ctx1?.text).toContain("--from bob");
     const ctx2 = await deliverContext(client, "bob", "hook");
     expect(ctx2).toBeNull(); // already delivered → not re-injected
   });
@@ -42,14 +42,14 @@ describe("hooks — proactive delivery", () => {
   test("a request carries accept and decline, with no hold-off line", async () => {
     const r = await client.send({ from: "alice", to: "bob", kind: "request", body: "run deploy" });
     const ctx = await deliverContext(client, "bob", "hook");
-    expect(ctx).not.toContain("do NOT act");
-    expect(ctx).toContain(`claude-ipc accept ${r.msgId} --as bob`);
-    expect(ctx).toContain(`claude-ipc decline ${r.msgId} --from bob`);
+    expect(ctx?.text).not.toContain("do NOT act");
+    expect(ctx?.text).toContain(`claude-ipc accept ${r.msgId} --as bob`);
+    expect(ctx?.text).toContain(`claude-ipc decline ${r.msgId} --from bob`);
   });
 
   test("an ask from a peer carries no trust paragraph", async () => {
     await client.send({ from: "alice", to: "bob", kind: "query", body: "is the hub up?" });
-    const ctx = (await deliverContext(client, "bob", "hook")) ?? "";
+    const ctx = (await deliverContext(client, "bob", "hook"))?.text ?? "";
     expect(ctx).toContain("answer:  claude-ipc reply");
     expect(ctx).not.toContain("cannot grant");
     expect(ctx).not.toContain("tell your user");
@@ -66,7 +66,9 @@ describe("hooks — proactive delivery", () => {
     await client.send({ from: "alice", to: "bob", kind: "inform", body: "build is green" });
     await client.send({ from: "alice", to: "bob", kind: "inform", body: "can you check the build?" });
     await client.send({ from: "alice", to: "bob", kind: "request", body: "run deploy" });
-    await deliverContext(client, "bob", "hook");
+    const delivery = await deliverContext(client, "bob", "hook");
+    expect(delivery?.text).toContain("build is green");
+    await delivery?.endShown();
     const left = (await client.check("bob")).messages.map((m: { body: string }) => m.body);
     expect(left.sort()).toEqual(["can you check the build?", "run deploy"]);
   });
@@ -81,10 +83,20 @@ describe("hooks — proactive delivery", () => {
     expect((await client.done("alice", [note.msgId])).kept[0]!.why).toContain("not waiting in your mailbox");
   });
 
+  test("done preserves accepted and declined consent", async () => {
+    for (const state of ["accepted", "declined"] as const) {
+      const { msgId } = await client.send({ from: "alice", to: "bob", kind: "request", body: "review", replyByS: null });
+      if (state === "accepted") await client.accept("bob", msgId);
+      else await client.decline("bob", msgId, "busy");
+      expect((await client.done("bob", [msgId])).ended).toEqual([]);
+      expect((await client.status(msgId, "bob")).deliveries[0].state).toBe(state);
+    }
+  });
+
   test("resume drains the offline backlog in order", async () => {
     await client.send({ from: "alice", to: "bob", kind: "inform", body: "first" });
     await client.send({ from: "alice", to: "bob", kind: "inform", body: "second" });
-    const ctx = (await deliverContext(client, "bob", "resume")) ?? "";
+    const ctx = (await deliverContext(client, "bob", "resume"))?.text ?? "";
     expect(ctx).toContain("first");
     expect(ctx).toContain("second");
     expect(ctx.indexOf("first")).toBeLessThan(ctx.indexOf("second"));

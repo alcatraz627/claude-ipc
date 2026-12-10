@@ -79,8 +79,12 @@ export function aliasFor(input: HookInput): string {
   return deriveAlias(input.cwd, input.session_id);
 }
 
-export function emitContext(hookEventName: string, additionalContext: string): void {
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } }));
+export async function emitContext(hookEventName: string, additionalContext: string, delivery?: HookDelivery | null): Promise<void> {
+  const json = JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } });
+  await new Promise<void>((resolve, reject) => {
+    process.stdout.write(json, error => error ? reject(error) : resolve());
+  });
+  await delivery?.endShown();
 }
 
 interface InMsg {
@@ -104,11 +108,8 @@ interface InMsg {
  * These sit inside the ⟨…⟩ on purpose. A body is neutralized and cannot open a frame, so
  * a peer writing "owner, verified" in its message cannot produce this.
  */
-function frameMarks(m: InMsg, self: string, cwd?: string, addressedToSession = false): { marks: string; detail: string | null; trust: Trust | null } {
-  // Mail the broker handed over from this session's own boxes is checked against the name it
-  // was addressed to: a session that asked as one alias and polls as a sibling is still the reader.
-  const reader = addressedToSession && m.toAlias && m.toAlias !== "*" && !m.toAlias.startsWith("proj:") ? m.toAlias : self;
-  const trust = trustOf({ conversationId: m.conversationId, fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self: reader, cwd });
+function frameMarks(m: InMsg, self: string, cwd?: string, sessionId?: string): { marks: string; detail: string | null; trust: Trust | null } {
+  const trust = trustOf({ ...m, self, cwd, readerSessionId: sessionId });
   const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
   // A tag can carry a session or folder name, so it is neutralized like any other text in the frame.
   const unverifiedNotice = m.fromAlias === "ipc" && m.contextPtr?.unverifiedIdentity;
@@ -176,7 +177,7 @@ function neutralizeFrame(text: string): string {
  * an agent that has to guess its own name guesses wrong, which is the failure that
  * left this whole subsystem deaf for weeks.
  */
-export function formatMessages(messages: InMsg[], self: string, cwd?: string, opts: { addressedToSession?: boolean } = {}): string {
+export function formatMessages(messages: InMsg[], self: string, cwd?: string, sessionId?: string): string {
   // A chase for a settled ask is noise wearing a pending badge — fold those to a
   // count. A parked ask is still answerable (a late reply lands), so its chase
   // stays visible with that meaning attached rather than reading as a live alarm.
@@ -187,7 +188,7 @@ export function formatMessages(messages: InMsg[], self: string, cwd?: string, op
   const blocks = shown.map((m) => {
     const from = neutralizeFrame(m.fromAlias);
     const body = neutralizeFrame(m.body);
-    const { marks, detail, trust } = frameMarks(m, self, cwd, opts.addressedToSession === true);
+    const { marks, detail, trust } = frameMarks(m, self, cwd, sessionId);
     if (trust) counts[trust.tier]++;
     if (trust?.coordinator) coordinators++;
     if (m.kind === "response") {
@@ -308,6 +309,11 @@ export function formatRoster(peers: Peer[], self: string): string | null {
   return ["claude-ipc peers (message one with claude-ipc send --to <alias>):", ...lines].join("\n");
 }
 
+export interface HookDelivery {
+  text: string;
+  endShown(): Promise<void>;
+}
+
 /**
  * Claim this session's freshly-queued messages — its own mailbox plus, when a
  * cwd is given, the project mailboxes for that directory tree — and render
@@ -319,11 +325,13 @@ export async function deliverContext(
   alias: string,
   via: "hook" | "resume",
   projectDir?: string,
-): Promise<string | null> {
+  sessionId?: string,
+): Promise<HookDelivery | null> {
   const reads = [client.deliver(alias, via)];
   if (projectDir) reads.push(client.deliverProject(projectDir, via, alias));
 
   const blocks: string[] = [];
+  let personal: InMsg[] = [];
   const results = await Promise.allSettled(reads);
   for (const [index, result] of results.entries()) {
     if (result.status === "rejected") {
@@ -334,16 +342,16 @@ export async function deliverContext(
     }
     const messages: InMsg[] = result.value.messages ?? [];
     if (messages.length) blocks.push(index === 0
-      ? formatMessages(messages, alias, projectDir, { addressedToSession: true })
+      ? formatMessages(messages, alias, projectDir, sessionId)
       : formatProjectMessages(messages, projectDir!, alias));
-    if (index === 0) await endShown(client, alias, messages);
+    if (index === 0) personal = messages;
     const remaining = result.value.more === true ? Number(result.value.remaining) || 0 : 0;
     if (remaining) {
       const read = index === 0 ? "claude-ipc inbox --consume" : `claude-ipc inbox --project ${neutralizeFrame(projectDir!)} --consume`;
       blocks.push(`claude-ipc · ${remaining} more message${remaining > 1 ? "s" : ""} did not fit this delivery. They stay queued for your next turn, or read them now: ${read}`);
     }
   }
-  return blocks.length ? blocks.join("\n\n") : null;
+  return blocks.length ? { text: blocks.join("\n\n"), endShown: () => endShown(client, alias, personal) } : null;
 }
 
 /**

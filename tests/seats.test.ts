@@ -93,6 +93,19 @@ function backendSuite(name: string, make: () => StorageBackend) {
       expect(check(alias, next)).toEqual([]);
       expect(send({}, next).ok).toBe(true);
     });
+    test("retiring a seat clears its outgoing question from the recipient's pending mail", () => {
+      for (const retire of [close, () => { clock += 60; }]) {
+        const { msgId } = result<{ msgId: string }>(send());
+        expect(db.pending("parent").map(m => m.id)).toContain(msgId);
+        retire();
+        const inbox = result<{ messages: Message[] }>(call("check", { alias: "parent" }, parent));
+        expect(inbox.messages.map(m => m.id)).not.toContain(msgId);
+        expect(db.getAwaiting(msgId)?.closedReason).toBe("cancelled");
+        expect(db.pending("parent").map(m => m.id)).not.toContain(msgId);
+        seat = open();
+      }
+    });
+
     test("applies the parent's recipient allowlist to a named peer", () => {
       expect(send({ to: "restricted" })).toMatchObject({ ok: false, error: { code: "not_allowed" } });
     });

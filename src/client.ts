@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { clearAliasEverywhere, clearAliasForSession } from "./aliasStore.ts";
 import { config } from "./config.ts";
 import { deliveryContext, makeMessage, sessionToken, withoutRole, type Message, type ContextPtr } from "./models.ts";
-import { encodeFrame, FrameDecoder, PROTOCOL_VERSION, type Op, type Request, type Response } from "./protocol.ts";
+import { isProjectAddress, projectPath, withinProject } from "./projectAddress.ts";
+import { fitsDelivery, encodeFrame, FrameDecoder, PROTOCOL_VERSION, type Op, type Request, type Response } from "./protocol.ts";
 import { SqliteBackend } from "./storage/sqliteBackend.ts";
 
 /**
@@ -270,6 +271,8 @@ export class Client {
         const id = `msg-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`; // 64 bits — see server.mkId
         const ptr = withoutRole(args.contextPtr);
         if (ptr) {
+          delete ptr.askerSession;
+          delete ptr.wake;
           delete ptr.cardParent;
           delete ptr.relayChain;
           if (ptr.relayOf !== undefined) throw new Error("Relaying an owner quote needs the broker to check the message it came from");
@@ -288,20 +291,28 @@ export class Client {
             throw new Error("Cannot bind the owner quote to the registered sender while the broker is down");
           }
         }
-        db.append(
-          makeMessage({
-            id,
-            kind: args.kind,
-            senderAuthenticated: authenticated,
-            fromAlias: args.from,
-            toAlias: args.to,
-            ts: Math.floor(Date.now() / 1000),
-            body: args.body ?? "",
-            conversationId: args.conversationId ?? null,
-            ttlS: args.ttlS ?? null,
-            contextPtr: authenticated ? ptr : { cwd: "", sessionId: "", transcriptPath: "", ...ptr, unverifiedIdentity: true },
-          }),
-        );
+        if (args.wake && args.expectReply) throw new BrokerError("bad_args", "--wake and --expect-reply cannot be combined");
+        const wake = args.kind === "inform" && args.wake === true;
+        if (wake && args.to === "*") throw new BrokerError("bad_args", "--wake needs one named recipient or a project lane");
+        const contextPtr = wake ? { cwd: "", sessionId: "", transcriptPath: "", ...ptr, wake: true } : ptr;
+        const message = makeMessage({
+          id,
+          kind: args.kind,
+          senderAuthenticated: authenticated,
+          fromAlias: args.from,
+          toAlias: args.to,
+          ts: Math.floor(Date.now() / 1000),
+          body: args.body ?? "",
+          conversationId: args.conversationId ?? null,
+          ttlS: args.ttlS ?? null,
+          contextPtr: authenticated ? contextPtr : { cwd: "", sessionId: "", transcriptPath: "", ...contextPtr, unverifiedIdentity: true },
+        });
+        const dir = isProjectAddress(args.to) ? projectPath(args.to) : entries.find(e => e.alias === args.to)?.cwd;
+        const grant = authenticated && dir ? db.loadGrants().find(g =>
+          g.alias === args.from && g.role === "coordinator" && withinProject(dir, g.project)) : undefined;
+        const framed = { ...message, contextPtr: deliveryContext(message, grant?.project) };
+        if (!fitsDelivery(framed)) throw new BrokerError("oversize", "This message would be too large to deliver. Nothing was sent.");
+        db.append(message);
         if (args.to !== "*") db.enqueue(id, args.to);
         return { msgId: id, recipients: args.to === "*" ? [] : [args.to], daemonDown: true };
       }

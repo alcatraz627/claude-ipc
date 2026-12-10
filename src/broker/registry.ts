@@ -232,6 +232,12 @@ export class Registry {
     this.discardSeatFile(entry);
   }
 
+  retireInactiveSeats(): void {
+    for (const entry of this.entries.values()) {
+      if (entry.seat && !this.current(entry)) this.closeSeat(entry.alias);
+    }
+  }
+
   private seatFile(entry: RegistryEntry): string {
     return resolve(config.tokensDir, "@seats", entry.seat!.parent, encodeURIComponent(entry.sessionId));
   }
@@ -247,6 +253,9 @@ export class Registry {
       const origin = this.backend.originOf(awaiting.originId);
       if (origin?.fromAlias === alias || origin?.toAlias === alias) {
         this.backend.closeAwaiting(awaiting.originId, "cancelled");
+        if (origin.fromAlias === alias && this.backend.deliveryStates(origin.toAlias).has(origin.id)) {
+          this.backend.markConsumed(origin.id, origin.toAlias);
+        }
       }
     }
   }

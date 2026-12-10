@@ -20,12 +20,12 @@ import {
   sameLineage,
   withinProject,
 } from "../projectAddress.ts";
-import { HUB_CONTRACT_VERSION, MAX_FRAME_BYTES, PROTOCOL_VERSION, type Request, type Response } from "../protocol.ts";
+import { fitsDelivery, PAGE_ENVELOPE_BYTES, HUB_CONTRACT_VERSION, MAX_FRAME_BYTES, PROTOCOL_VERSION, type Request, type Response } from "../protocol.ts";
 import { checkLoginPassword } from "../loginCheck.ts";
 import { owesReply } from "../owed.ts";
 import { sameSignedCard, verifyOwnerCard } from "../ownerCard.ts";
 import type { OwnerQuote } from "../ownerProof.ts";
-import type { StorageBackend } from "../storage/base.ts";
+import { isPendingDelivery, type StorageBackend } from "../storage/base.ts";
 import type { Registry } from "./registry.ts";
 
 const ok = (result: unknown): Response => ({ ok: true, result });
@@ -85,6 +85,8 @@ export class Router {
         const denied = this.checkSeatScope(req);
         if (denied) return denied;
       }
+      // Expiry can fall between sweeps. Retire the seat before anyone reads its asks.
+      if (req.op !== "prune") this.registry.retireInactiveSeats();
       switch (req.op) {
         case "seat_open":
         case "seat_close":
@@ -494,6 +496,7 @@ export class Router {
     // Only an inform needs the flag (a query or request already wakes), and a broadcast
     // that woke every live session would cost each of them a turn.
     const wake = a.wake === true && a.kind === "inform";
+    if (wake && expectReply) return fail("bad_args", "--wake and --expect-reply cannot be combined. Nothing was sent.");
     if (wake && a.to === "*") {
       return fail("bad_args", "--wake needs one named recipient or a project lane: a broadcast would wake every session. Nothing was sent.");
     }
@@ -546,7 +549,7 @@ export class Router {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
     // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.
-    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, relayChain: _chain, relayOf: _relayOf, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
+    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, relayChain: _chain, relayOf: _relayOf, wake: _wake, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
     const senderPtr = a.contextPtr ? ({ ...given, ...(relay ? { ownerQuote: relay.quote, relayChain: relay.chain } : {}) } as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
@@ -606,6 +609,10 @@ export class Router {
       const parentText = parent.fromAlias === "user" ? parent.contextPtr?.card?.text ?? parent.body : parent.body;
       const firstLine = parentText.trim().split(/\r?\n/, 1)[0] ?? "";
       contextPtr!.cardParent = { id: card.parent, firstLine, conversationId };
+      if (a.from === "user" && card.verb === "answer" && parent.toAlias === "user") {
+        if (!parent.contextPtr?.askerSession) return fail("asker_unknown", "The parent does not identify the session that asked.");
+        contextPtr!.askerSession = parent.contextPtr.askerSession;
+      }
     }
     const msg = makeMessage({
       id,
@@ -619,7 +626,6 @@ export class Router {
       ttlS: a.ttlS ?? null,
       contextPtr,
     });
-    this.backend.append(msg);
 
     // Broadcast excludes the WHOLE sending session, not just the from-alias —
     // its sibling aliases are still the same agent talking to itself.
@@ -627,6 +633,10 @@ export class Router {
       a.to === "*"
         ? this.registry.liveAliases(a.from).filter((t) => !senderSid || this.registry.get(t)?.sessionId !== senderSid)
         : [a.to];
+    if ((targets.length ? targets : [a.to]).some(target => !fitsDelivery(this.deliveryRole(msg, target)))) {
+      return fail("oversize", "This message would be too large to deliver. Nothing was sent.");
+    }
+    this.backend.append(msg);
     for (const t of targets) this.backend.enqueue(msg.id, t);
     // Project mail can't notify its own address — nudge the live sessions
     // working in that tree instead, so their channels/badges see it.
@@ -725,10 +735,8 @@ export class Router {
   private deliveryRole(message: Message, recipient?: string): Message {
     const address = message.toAlias === "*" ? recipient : message.toAlias;
     const dir = address && (isProjectAddress(address) ? projectPath(address) : this.registry.get(address)?.cwd);
-    const contextPtr = deliveryContext(message);
-    const grant = dir && !contextPtr?.unverifiedIdentity && this.registry.coordinatorOver(message.fromAlias, dir);
-    if (!grant) return { ...message, contextPtr };
-    return { ...message, contextPtr: { cwd: "", sessionId: "", transcriptPath: "", ...contextPtr, coordinator: { project: grant.project } } };
+    const grant = dir ? this.registry.coordinatorOver(message.fromAlias, dir) : null;
+    return { ...message, contextPtr: deliveryContext(message, grant?.project) };
   }
 
   /**
@@ -800,8 +808,7 @@ export class Router {
       const selected = new Set<string>();
       const states = mode === "consume" ? this.stateMap(boxes) : null;
       // Room for the `more` and `remaining` fields a partial page carries.
-      const envelope = Buffer.byteLength(JSON.stringify(ok({ messages: [], more: true, remaining: Number.MAX_SAFE_INTEGER })));
-      let bytes = envelope;
+      let bytes = PAGE_ENVELOPE_BYTES;
       let oversized: string | undefined;
       const left = new Set<string>();
       let full = false;
@@ -816,7 +823,7 @@ export class Router {
           const decorated = this.annotateChases([message], recipient);
           const row = (states ? this.tagStates(decorated, states) : decorated)[0]!;
           const size = Buffer.byteLength(JSON.stringify(row));
-          if (envelope + size > MAX_FRAME_BYTES) {
+          if (PAGE_ENVELOPE_BYTES + size > MAX_FRAME_BYTES) {
             oversized ??= row.id;
             left.add(row.id);
             continue;
@@ -1069,7 +1076,7 @@ export class Router {
           : "The owner did not sign this answer as final, so it cannot settle the question.");
       }
       a.terminal = signedTerminal;
-      contextPtr = { sessionId: "svc:user", cwd: "", transcriptPath: "", card, cardParent };
+      contextPtr = { sessionId: "svc:user", cwd: "", transcriptPath: "", card, cardParent, askerSession };
     }
     if (!origin) {
       const msg = original;
@@ -1146,9 +1153,7 @@ export class Router {
     });
     // Settle nothing the asker could never read: the stored response carries the question's
     // first line as well as the answer, so it can outgrow a delivery frame that each half fit.
-    const framed = this.tagStates(this.annotateChases([resp], origin.fromAlias), new Map([[resp.id, "delivered" as DeliveryState]]))[0]!;
-    const frameEnvelope = Buffer.byteLength(JSON.stringify(ok({ messages: [], more: true, remaining: Number.MAX_SAFE_INTEGER })));
-    if (frameEnvelope + Buffer.byteLength(JSON.stringify(framed)) > MAX_FRAME_BYTES) {
+    if (!fitsDelivery(this.deliveryRole(resp, origin.fromAlias))) {
       return fail("oversize", "This reply would be too large to deliver. Nothing was delivered and the question stays open; send a shorter reply.");
     }
     const delivered = this.backend.withDeliveryTransaction(() => {
@@ -1267,8 +1272,7 @@ export class Router {
   /**
    * End messages the session has handled: they leave its boxes and stop counting as unread.
    *
-   * It reuses the consume path, per message and only in the caller's own boxes, so project
-   * mail (shared with everyone working there) is never ended by one member. A message
+   * Members may also end project notices visible to them. A message
    * someone still waits on is kept, with the reason, because ending it would hide an owed
    * answer: reply or decline settles those.
    */
@@ -1290,9 +1294,14 @@ export class Router {
         kept.push({ id, why: "no such message" });
         continue;
       }
-      const held = this.backend.deliveriesFor(id).filter((d) => boxes.includes(d.toAlias) && d.state !== "consumed");
+      const project = isProjectAddress(msg.toAlias);
+      const projectNotice = project && msg.kind === "inform" && !owesReply(msg) &&
+        !!req.token && this.registry.tokenOf(a.alias) === req.token &&
+        !this.requireProjectMember(req, projectPath(msg.toAlias)) && this.stillOwedBy([msg], a.alias).length > 0;
+      const held = this.backend.deliveriesFor(id).filter(d => isPendingDelivery(d.state) &&
+        (project ? projectNotice && d.toAlias === msg.toAlias : boxes.includes(d.toAlias)));
       if (!held.length) {
-        kept.push({ id, why: "not waiting in your mailbox (already ended, or project mail: accept or decline it)" });
+        kept.push({ id, why: "not waiting in your mailbox, or shared work that needs a reply or consent" });
         continue;
       }
       if (waiting.has(id) && (msg.kind === "query" || waiting.get(id) !== null)) {
@@ -1774,7 +1783,9 @@ export class Router {
     if (!source) return refuse(`no message ${ptr.relayOf} to relay.`);
     const entry = this.registry.list().find((e) => e.alias === from);
     const mine = new Set(entry?.sessionAliases ?? [from]);
-    const received = mine.has(source.toAlias) || (isProjectAddress(source.toAlias) && Boolean(entry?.cwd) && withinProject(entry!.cwd, projectPath(source.toAlias)));
+    const projectMember = isProjectAddress(source.toAlias) && !!entry?.cwd && withinProject(entry.cwd, projectPath(source.toAlias));
+    const received = this.backend.deliveriesFor(source.id).some(d =>
+      mine.has(d.toAlias) || (projectMember && d.toAlias === source.toAlias));
     if (!received) return refuse(`you did not receive ${ptr.relayOf}, so you cannot relay its owner quote.`);
     const quote = source.contextPtr?.ownerQuote;
     if (!quote || source.contextPtr?.unverifiedIdentity || source.senderAuthenticated === false) {

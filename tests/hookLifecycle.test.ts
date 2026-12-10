@@ -7,7 +7,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
@@ -129,6 +129,24 @@ describe("hook lifecycle — the wiring, not just the RPC", () => {
     expect((await client.check(alias)).messages.map((m: { body: string }) => m.body)).toEqual(["mid-turn question?"]);
   });
 
+  test("an unwritable hook stdout leaves the notice available in the inbox", async () => {
+    const alias = "hl-write-error";
+    const session = { session_id: "sid-write-error", cwd: projDir, session_title: alias, hook_event_name: "PostToolUse" };
+    const client = new Client(sock, undefined, join(HOME, "tokens"));
+    await client.register(alias, { sessionId: session.session_id, cwd: projDir });
+    const { msgId } = await client.send({ from: "hl-mailer", to: alias, kind: "inform", body: "keep this notice" });
+    const fd = openSync("/dev/null", "r");
+    try {
+      const proc = Bun.spawn(["bun", "run", join(import.meta.dir, "../src/hooks/postToolUse.ts")], {
+        env: { ...process.env, CLAUDE_IPC_HOME: HOME, CLAUDE_IPC_SOCKET: sock },
+        stdin: new TextEncoder().encode(JSON.stringify(session)), stdout: fd, stderr: "ignore",
+      });
+      await proc.exited;
+    } finally { closeSync(fd); }
+    expect(backend.deliveriesFor(msgId)[0]?.state).toBe("delivered");
+    expect((await client.check(alias)).messages).toMatchObject([{ id: msgId }]);
+  });
+
   test("PostToolUse with the broker down prints nothing and returns at once", async () => {
     const proc = Bun.spawn(["bun", "run", `${import.meta.dir}/../src/hooks/postToolUse.ts`], {
       env: { ...process.env, CLAUDE_IPC_HOME: HOME, CLAUDE_IPC_SOCKET: join(HOME, "nobody-home.sock") },
@@ -138,6 +156,25 @@ describe("hook lifecycle — the wiring, not just the RPC", () => {
     });
     expect(await new Response(proc.stdout).text()).toBe("");
     expect(await proc.exited).toBe(0);
+  });
+
+  test("a project wake names its mailbox and only a member can end the notice", async () => {
+    const alias = "hl-project-wake";
+    const cwd = join(projDir, "wake lane");
+    const session = { session_id: alias, session_title: alias, cwd };
+    const client = new Client(sock, undefined, join(HOME, "tokens"));
+    await client.register(alias, { sessionId: alias, cwd });
+    const { msgId } = await client.send({ from: "hl-mailer", to: "proj:" + cwd, kind: "inform", body: "Report ready.", wake: true });
+    const nudge = JSON.parse(await runHook("stop.ts", session)).reason;
+    expect(nudge).toContain(`claude-ipc inbox --project '${cwd}'`);
+    expect(nudge).toContain(`claude-ipc done ${msgId}`);
+    expect((await client.done("hl-mailer", [msgId])).ended).toEqual([]);
+    expect(await runHook("userPromptSubmit.ts", session)).toContain("Report ready.");
+    const second = await client.send({ from: "hl-mailer", to: "proj:" + cwd, kind: "inform", body: "Already shown.", wake: true });
+    expect(await runHook("userPromptSubmit.ts", session)).toContain("Already shown.");
+    expect(await runHook("stop.ts", session)).not.toContain(second.msgId);
+    expect((await client.done(alias, [msgId])).ended).toEqual([msgId]);
+    expect((await client.checkProject(cwd, false, alias)).messages.map((m: { id: string }) => m.id)).not.toContain(msgId);
   });
 
   test("the Stop hook nudges a big unread pile once per session, and never blocks a small one", async () => {

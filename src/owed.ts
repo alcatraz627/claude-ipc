@@ -14,7 +14,7 @@ export interface OwedCandidate {
   kind: string;
   fromAlias: string;
   body: string;
-  contextPtr?: { sessionId?: string; expectReply?: boolean } | null;
+  contextPtr?: { sessionId?: string; expectReply?: boolean; wake?: boolean } | null;
 }
 
 // Senders that announce state rather than ask for work, for the case where a message
@@ -79,5 +79,5 @@ export function expectsReply(m: Pick<OwedCandidate, "kind" | "contextPtr">): boo
 export function owesReply(m: OwedCandidate): boolean {
   if (isMachineSender(m)) return false;
   if (m.kind === "query" || m.kind === "request") return true;
-  return m.kind === "inform" && (expectsReply(m) || holdsQuestion(m.body));
+  return m.kind === "inform" && m.contextPtr?.wake !== true && (expectsReply(m) || holdsQuestion(m.body));
 }

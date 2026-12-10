@@ -7,11 +7,9 @@
  */
 
 import type { Awaiting, Delivery, Grant, Message, OwnerSession, RegistryEntry } from "../models.ts";
-import { PENDING_STATES, type StorageBackend } from "./base.ts";
+import { isPendingDelivery as isPending, type StorageBackend } from "./base.ts";
 
 const delKey = (msgId: string, alias: string): string => `${msgId}\0${alias}`;
-const isPending = (s: Delivery["state"]): boolean =>
-  (PENDING_STATES as readonly string[]).includes(s);
 
 export class MemoryBackend implements StorageBackend {
   private messages = new Map<string, Message>();

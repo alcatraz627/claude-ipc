@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { readAliasForSession, writeAliasForSession } from "./aliasStore.ts";
-import { ownerTerminalStamp, TIER_RULE, trustOf, USER_SENTINEL } from "./authority.ts";
+import { checkDirectCard, ownerTerminalStamp, TIER_RULE, trustOf, USER_SENTINEL } from "./authority.ts";
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
 import { cardLines, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
@@ -15,7 +15,7 @@ import { humanAge, MAX_RELAY_HOPS, type ContextPtr, type Grant, type RegistryEnt
 import { mainHelp, verbHelp, verbPage, VERSION } from "./help.ts";
 import { colorEnabled, monitorSnapshot, runTail } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
-import { verifyOwnerCard, verifyRelayedCard } from "./ownerCard.ts";
+import { verifyRelayedCard } from "./ownerCard.ts";
 import { findOwnerQuote, latestOwnerTurn, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
 import { resolveSessionPid } from "./sessionPid.ts";
 
@@ -30,7 +30,7 @@ import { resolveSessionPid } from "./sessionPid.ts";
 export function railIfPeerMail(box: unknown): void {
   const msgs = (box as { messages?: { id?: string; kind?: string; fromAlias?: string; toAlias?: string; body?: string; conversationId?: string | null; contextPtr?: ContextPtr | null }[] })?.messages ?? [];
   for (const m of msgs) {
-    const trust = trustOf({ conversationId: m.conversationId, fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
+    const trust = trustOf({ kind: m.kind, toAlias: m.toAlias, readerSessionId: process.env.CLAUDE_CODE_SESSION_ID, conversationId: m.conversationId, fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
     // A plain colleague's mail is the default and says nothing here; the rest name their tier.
     if (trust && (trust.tier !== "colleague" || trust.coordinator || trust.detail || m.contextPtr?.sessionId?.startsWith("seat:"))) {
       const rule = TIER_RULE[trust.coordinator ? "coordinator" : trust.tier];
@@ -61,7 +61,7 @@ type CardVerdict =
   | { ok: false; relayed: boolean; code: string; detail: string };
 
 /** Check the card a message carries, the way a receiver reading it now would. A relayed card is judged on its signature, key, expiry and scope. */
-function verifyCardMessage(m: { fromAlias: string; body?: string; conversationId?: string | null; contextPtr?: ContextPtr | null }, self: string): CardVerdict {
+function verifyCardMessage(m: { kind?: string; toAlias?: string; fromAlias: string; body?: string; conversationId?: string | null; contextPtr?: ContextPtr | null }, self: string): CardVerdict {
   const ctx = { self, cardParent: m.contextPtr?.cardParent, conversationId: m.conversationId, cwd: process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) };
   const relayed = m.contextPtr?.relayedCard;
   if (relayed) {
@@ -69,8 +69,7 @@ function verifyCardMessage(m: { fromAlias: string; body?: string; conversationId
     return c.ok ? { ...c, relayed: true, id: relayed.card.id, text: relayed.card.text ?? "" } : { ...c, relayed: true };
   }
   const card = m.contextPtr?.card as OwnerCard;
-  if (m.fromAlias !== USER_SENTINEL) return { ok: false, relayed: false, code: "wrong_sender", detail: "a signed card only counts when it comes from the owner's own mailbox" };
-  const c = verifyOwnerCard(card, { ...ctx, body: m.body ?? "" });
+  const c = checkDirectCard({ ...m, body: m.body ?? "", self, readerSessionId: process.env.CLAUDE_CODE_SESSION_ID }, card);
   return c.ok ? { ok: true, relayed: false, keyId: c.keyId, scope: c.scope, forReader: true, id: card.id, text: card.text ?? "" } : { ...c, relayed: false };
 }
 
@@ -1484,7 +1483,7 @@ export async function run(
         if (m.conversationId) out(`conversation ${m.conversationId}`);
         out("");
         out(m.bodyHidden ? "hidden · --operator" : m.body || "(empty body)");
-        const trust = trustOf({ ...m, self: m.toAlias });
+        const trust = trustOf({ ...m, self: m.toAlias, readerSessionId: process.env.CLAUDE_CODE_SESSION_ID });
         if (trust) {
           out("");
           out(`${trust.tag}. ${trust.detail ?? TIER_RULE[trust.coordinator ? "coordinator" : trust.tier]}`);
