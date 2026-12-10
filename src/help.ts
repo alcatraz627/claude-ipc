@@ -151,7 +151,7 @@ export const VERBS: VerbHelp[] = [
     notes: [
       "An inform shown to you by a hook is already ended; this is for the rest, or anything you have dealt with.",
       "An ask someone still waits on is kept, with the reason: reply or decline settles it.",
-      "Project mail is not ended here, since everyone working there shares it.",
+      "Project mail is shared, so most of it is not ended here; a member of the project may end a wake notice sent to it.",
     ],
   },
   {
