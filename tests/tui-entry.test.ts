@@ -8,7 +8,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
@@ -17,16 +17,32 @@ import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { Client } from "../src/client.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 
-const haveTmux = Bun.spawnSync(["tmux", "-V"]).exitCode === 0;
+// spawnSync throws (ENOENT) when the binary is not on PATH; a machine without tmux skips
+const haveTmux = ((): boolean => {
+  try {
+    return Bun.spawnSync(["tmux", "-V"]).exitCode === 0;
+  } catch {
+    return false;
+  }
+})();
 const repoRoot = join(import.meta.dir, "..");
 
 const dir = mkdtempSync(join(tmpdir(), "ipc-entry-"));
 const bin = join(dir, "claude-ipc-entry");
 const sock = join(dir, "b.sock");
+const statusFile = join(dir, "exit-status");
 const tmuxSock = `ipc-entry-${process.pid}`;
 let broker: BrokerHandle;
 
-const tmux = (...args: string[]) => Bun.spawnSync(["tmux", "-L", tmuxSock, ...args]);
+// The owner's own tmux settings must not reach these sessions. A home whose config keeps
+// every finished pane (remain-on-exit) stands in for the worst of them; `-f /dev/null`
+// is what keeps it out, and the tests below only pass while it does.
+const tmuxHome = join(dir, "tmux-home");
+mkdirSync(tmuxHome, { recursive: true });
+writeFileSync(join(tmuxHome, ".tmux.conf"), "set -g remain-on-exit on\n");
+
+const tmux = (...args: string[]) =>
+  Bun.spawnSync(["tmux", "-f", "/dev/null", "-L", tmuxSock, ...args], { env: { ...process.env, HOME: tmuxHome } });
 const screen = (): string => new TextDecoder().decode(tmux("capture-pane", "-p", "-t", "e").stdout);
 const alive = (): boolean => tmux("has-session", "-t", "e").exitCode === 0;
 
@@ -43,9 +59,18 @@ async function waitFor(re: RegExp, what: string, ms = 15_000): Promise<string> {
 
 function launch(args: string): void {
   tmux("kill-session", "-t", "e");
+  rmSync(statusFile, { force: true });
   const env = `env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_IPC_ALIAS CLAUDE_IPC_HOME=${process.env.CLAUDE_IPC_HOME} CLAUDE_IPC_SOCKET=${sock}`;
-  const r = tmux("new-session", "-d", "-s", "e", "-x", "150", "-y", "44", `${env} ${bin} ${args}`);
+  // the binary's exit status goes to a file: the pane disappearing says it ended, not how
+  const r = tmux("new-session", "-d", "-s", "e", "-x", "150", "-y", "44", `${env} ${bin} ${args}; echo $? > ${statusFile}`);
   expect(r.exitCode).toBe(0);
+}
+
+/** Wait for the launched command to end, then return its exit status. */
+async function exitStatus(): Promise<string> {
+  for (let i = 0; i < 40 && alive(); i++) await Bun.sleep(100);
+  expect(alive()).toBe(false);
+  return readFileSync(statusFile, "utf8").trim();
 }
 
 describe.skipIf(!haveTmux)("the built binary, in a terminal", () => {
@@ -78,8 +103,7 @@ describe.skipIf(!haveTmux)("the built binary, in a terminal", () => {
     tmux("send-keys", "-t", "e", "q");
     await waitFor(/quit/i, "the quit prompt");
     tmux("send-keys", "-t", "e", "y");
-    for (let i = 0; i < 40 && alive(); i++) await Bun.sleep(100);
-    expect(alive()).toBe(false);
+    expect(await exitStatus()).toBe("0");
   }, 60_000);
 
   test("tail: draws the roster, and q ends it", async () => {
@@ -87,7 +111,6 @@ describe.skipIf(!haveTmux)("the built binary, in a terminal", () => {
     const frame = await waitFor(/peers \(1 active/, "the tail roster");
     expect(frame).toContain("q quit");
     tmux("send-keys", "-t", "e", "q");
-    for (let i = 0; i < 40 && alive(); i++) await Bun.sleep(100);
-    expect(alive()).toBe(false);
+    expect(await exitStatus()).toBe("0");
   }, 60_000);
 });
