@@ -1,6 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="200" viewBox="0 0 900 200" role="img" aria-labelledby="t d">
   <title id="t">claude-ipc</title>
   <desc id="d">One Claude Code session handing a message to another.</desc>
+  <style>
+    .wire { animation: flow 1.2s linear infinite; }
+    .note { animation: carry 2.4s ease-in-out infinite; }
+    .catch { animation: ping 2.4s ease-out infinite; transform-origin: 818px 100px; }
+    @keyframes flow { to { stroke-dashoffset: -12; } }
+    @keyframes carry {
+      0%, 10% { transform: translateX(0); opacity: 0; }
+      18% { opacity: 1; }
+      70% { transform: translateX(144px); opacity: 1; }
+      78%, 100% { transform: translateX(144px); opacity: 0; }
+    }
+    @keyframes ping {
+      0%, 70% { transform: scale(1); opacity: 0; }
+      74% { opacity: 0.7; }
+      100% { transform: scale(2.6); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .wire, .note, .catch { animation: none; }
+      .note, .catch { opacity: 0; }
+    }
+  </style>
   <rect width="900" height="200" rx="12" fill="#10141c"/>
   <g font-family="Menlo, 'SF Mono', 'JetBrains Mono', monospace">
     <text x="48" y="96" font-size="54" font-weight="700" fill="#e6edf3">claude-ipc</text>
@@ -9,8 +30,13 @@
   <g fill="none" stroke="#56b6c2" stroke-width="2.5" stroke-linecap="round">
     <rect x="610" y="62" width="64" height="76" rx="8"/>
     <rect x="786" y="62" width="64" height="76" rx="8"/>
-    <path d="M674 100 H786" stroke-dasharray="3 9"/>
+    <path class="wire" d="M674 100 H786" stroke-dasharray="3 9"/>
     <path d="M770 88 L786 100 L770 112"/>
+  </g>
+  <circle class="catch" cx="818" cy="100" r="6" fill="none" stroke="#56b6c2" stroke-width="2"/>
+  <g class="note">
+    <rect x="652" y="91" width="22" height="16" rx="2.5" fill="#10141c" stroke="#e6edf3" stroke-width="2"/>
+    <path d="M653 93 L663 101 L673 93" fill="none" stroke="#e6edf3" stroke-width="2" stroke-linejoin="round"/>
   </g>
   <g fill="#56b6c2" font-family="Menlo, 'SF Mono', 'JetBrains Mono', monospace" font-size="15" text-anchor="middle">
     <circle cx="642" cy="100" r="6"/>
