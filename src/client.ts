@@ -407,8 +407,9 @@ export class Client {
   grants(): Promise<any> {
     return this.call("grants", {});
   }
-  prune(offlineForS?: number, dryRun?: boolean, only?: string[]): Promise<any> {
-    return this.call("prune", { offlineForS, ...(dryRun ? { dryRun: true } : {}), ...(only ? { only } : {}) });
+  /** A dry run sends the real window as windowS and an unmeetable one as offlineForS, so a broker that ignores dryRun deletes nothing. */
+  prune(offlineForS?: number, dryRun?: boolean): Promise<any> {
+    return this.call("prune", dryRun ? { offlineForS: 1e12, windowS: offlineForS, dryRun: true } : { offlineForS });
   }
   reply(args: {
     from: string;

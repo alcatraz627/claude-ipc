@@ -23,7 +23,7 @@ bash scripts/install-launchd.sh            # run the broker as an always-on agen
 claude-ipc register backend                # claim a mailbox (or it auto-registers via hooks)
 claude-ipc send --from me --to backend --kind query "what's the API shape?"
 claude-ipc tail                            # watch the flow (offline peers collapse to a count)
-claude-ipc prune --offline-for 30m         # drop dead peers from the roster (--dry-run lists them first)
+claude-ipc prune --offline-for 30m         # drop dead peers from the roster (--dry-run lists who would go)
 claude-ipc help send                       # flags, examples and notes for one command
 ```
 Bare `claude-ipc` prints one short page grouped as TALK, READ, IDENTITY, LOOK AROUND
@@ -31,8 +31,7 @@ and BROKER. Exit codes are 0 ok, 1 failed, 2 usage and 4 alias not registered. `
 prints the version. For zsh, put `completions/_claude-ipc` on your `fpath` and run
 `compinit`.
 
-A body that starts with a dash goes after a bare `--`; an unknown single-dash word is
-refused rather than sent as text. Notes (a predecessor's waiting mail, the `daemon stop`
+Notes (a predecessor's waiting mail, the `daemon stop`
 reminder) go to stderr, so stdout holds the result alone.
 The broker runs as the compiled binary (`dist/claude-ipc serve` via launchd), so
 `bun run build` updates the broker and CLI together — no source/dist drift.

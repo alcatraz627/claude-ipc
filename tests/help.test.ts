@@ -88,22 +88,20 @@ describe("help pages", () => {
     }
   });
 
-  test("<command> -h as the only word, and --help anywhere, print that command's page and do not run it", async () => {
+  test("<command> --help as the first word prints that command's page; -h after a command is not help", async () => {
     out = [];
     expect(await run(["help", "send"])).toBe(0);
     const viaHelp = page();
     out = [];
-    expect(await run(["send", "-h"])).toBe(0);
-    expect(page()).toBe(viaHelp);
-    out = [];
-    expect(await run(["send", "--to", "a", "--help"])).toBe(0);
+    expect(await run(["send", "--help"])).toBe(0);
     expect(page()).toBe(viaHelp);
     out = [];
     expect(await run(["daemon", "--help"])).toBe(0);
     expect(page()).toContain("claude-ipc daemon");
+    // -h in that place is not help: this runs `peers` against a socket nobody listens on and fails there
     out = [];
-    expect(await run(["projects", "-h"])).toBe(0);
-    expect(page()).toContain("claude-ipc projects");
+    expect(await run(["peers", "-h"], { socketPath: "/tmp/cipc-help-no-broker.sock" })).toBe(1);
+    expect(out).toEqual([]);
   });
 
   test("an unknown command says so on stderr, points at help and exits 2 with nothing on stdout", async () => {

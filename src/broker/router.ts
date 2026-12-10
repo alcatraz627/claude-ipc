@@ -1554,10 +1554,10 @@ export class Router {
 
   /** Drop offline peers idle past a window — clears the dead-session graveyard. */
   private prune(req: Request): Response {
-    const a = req.args as { offlineForS?: number; dryRun?: boolean; only?: string[] };
-    const window = a.offlineForS ?? 24 * 3600;
+    const a = req.args as { offlineForS?: number; windowS?: number; dryRun?: boolean };
+    const window = (a.dryRun === true ? a.windowS : undefined) ?? a.offlineForS ?? 24 * 3600;
     const aliases: string[] = [];
-    const n = this.registry.pruneOffline(this.now() - window, { dryRun: a.dryRun === true, names: aliases, only: Array.isArray(a.only) ? a.only : undefined });
+    const n = this.registry.pruneOffline(this.now() - window, { dryRun: a.dryRun === true, names: aliases });
     return ok(a.dryRun === true ? { pruned: 0, wouldPrune: n, aliases, dryRun: true } : { pruned: n, aliases });
   }
 

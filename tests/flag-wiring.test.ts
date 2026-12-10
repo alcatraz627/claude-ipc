@@ -182,13 +182,14 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     await cli(["orphans", "--project", "/m"]);
     expect(captured("orphans")[0]).toMatchObject({ project: "/m" });
     await cli(["prune", "--offline-for", "2h"]);
-    // a probe no alias can meet, then the plan, then the real call naming exactly who the plan listed
-    expect(captured("prune")[0]).toMatchObject({ dryRun: true });
-    expect(captured("prune")[1]).toMatchObject({ offlineForS: 7200, dryRun: true });
+    // plain prune is one request with the window and nothing else
+    expect(captured("prune").length).toBe(1);
+    expect(captured("prune")[0]).toEqual({ offlineForS: 7200 });
     seen = [];
+    // a dry run is one request: the real window rides as windowS, and offlineForS is one nothing can meet
     await cli(["prune", "--dry-run"]);
-    expect(captured("prune").length).toBe(2); // probe and plan; nothing real
-    expect(captured("prune").every((r) => r.dryRun === true)).toBe(true);
+    expect(captured("prune").length).toBe(1);
+    expect(captured("prune")[0]).toMatchObject({ dryRun: true, windowS: 86400, offlineForS: 1e12 });
     seen = [];
     await cli(["log", "--peer", "peer", "--since", "5", "--operator"]);
     expect(captured("history")[0]).toMatchObject({ peer: "peer", since: 5, operator: true });
@@ -322,44 +323,33 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     expect(captured("history")[0]).toMatchObject({ operator: true });
   });
 
-  test("a bare leading single-dash word is refused; once a body or query has started, dashes are text", async () => {
-    // -h as the only word after the command is help, and sends nothing
-    expect(await cli(["feedback", "-h"])).toBe(0);
-    expect(captured("send").length).toBe(0);
-    // an unknown single-dash word before any positional stops the command before anything is read or sent
-    for (const argv of [["send", "--to", "peer", "--from", "me", "-x", "hi"], ["who", "-x"], ["peers", "-x"], ["reply", "-q", "msg-1", "ok"]]) {
-      errs = [];
+  test("dash words are plain values wherever a value goes: bodies, queries and flag values", async () => {
+    for (const body of ["-ok", "-h", "- x", "- deploy complete", "-5 degrees"]) {
       seen = [];
-      expect(await cli(argv)).toBe(2);
-      expect(errs.join("\n")).toContain(`unknown option: -${argv.includes("-q") ? "q" : "x"}`);
-      expect(seen.length).toBe(0);
+      await cli(["send", "--to", "peer", "--from", "me", body]);
+      expect(captured("send")[0]).toMatchObject({ body });
     }
-    // a quoted body that starts with a Markdown bullet is a body, as it always was
     seen = [];
-    await cli(["send", "--to", "peer", "--from", "me", "- deploy complete"]);
-    expect(captured("send")[0]).toMatchObject({ body: "- deploy complete" });
-    // dashes after the body has started stay in it
+    await cli(["feedback", "--from", "me", "-h"]);
+    expect(captured("send")[0]).toMatchObject({ body: "[feedback] -h" });
     seen = [];
-    await cli(["send", "--to", "peer", "--from", "me", "hello", "-x", "-h"]);
-    expect(captured("send")[0]).toMatchObject({ body: "hello -x -h" });
-    // a bare -h body is a value, not help
-    seen = [];
-    await cli(["send", "--to", "peer", "--from", "me", "-h"]);
-    expect(captured("send")[0]).toMatchObject({ body: "-h" });
-    // so is a -h query, and --json output is never replaced by help
-    seen = [];
-    errs = [];
-    await cli(["who", "-h", "--json"]);
+    await cli(["who", "-peer", "--json"]);
     expect(seen.some((r) => r.op === "list")).toBe(true);
-    expect(errs.join("\n")).not.toContain("USAGE");
-    // a bare -- opens the body
-    seen = [];
-    await cli(["send", "--to", "peer", "--from", "me", "--", "-x", "is", "the", "flag"]);
-    expect(captured("send")[0]).toMatchObject({ to: "peer", body: "-x is the flag" });
-    // a flag value that starts with a dash is still its value
     seen = [];
     await cli(["log", "--since", "-5"]);
     expect(captured("history")[0]).toMatchObject({ since: -5 });
+  });
+
+  test("--help is help only as the first word after a command, and then nothing runs", async () => {
+    for (const argv of [["send", "--help"], ["feedback", "--help"], ["who", "--help", "x"], ["prune", "--help"]]) {
+      seen = [];
+      expect(await cli(argv)).toBe(0);
+      expect(seen.length).toBe(0);
+    }
+    // later in the line it is an unknown flag, refused before anything is sent
+    seen = [];
+    expect(await cli(["send", "--to", "peer", "--from", "me", "--help"])).toBe(2);
+    expect(seen.length).toBe(0);
   });
 
   // deliberately not covered: `compose --from` (interactive, needs a tty —

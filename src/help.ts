@@ -43,7 +43,6 @@ export const VERBS: VerbHelp[] = [
       ["--quote \"<words>\"", "attach the owner's exact words from this session's transcript"],
       ["--for-owner", "attach the owner's latest typed turn, whole"],
       ["--card <msg-id>", "forward the owner's signed card from a message in your history"],
-      ["--", "everything after is the body, even if it starts with -"],
     ],
     examples: [
       `claude-ipc send --to fable-ui "build is green"`,
@@ -336,13 +335,10 @@ export const VERBS: VerbHelp[] = [
   {
     name: "compose",
     summary: "guided send: pick a live peer, then a note",
-    usage: [`claude-ipc compose [--from <alias>] [--yes]`],
-    flags: [
-      ["--from <alias>", "sender; default is this session's alias"],
-      ["--yes", "send without the y/N question (also -y); piped input never asks"],
-    ],
-    examples: [`claude-ipc compose`, `claude-ipc compose --from user --yes`],
-    notes: ["Prompts on stderr, shows what it will send and asks y/N first. Answers can be piped in."],
+    usage: [`claude-ipc compose [--from <alias>]`],
+    flags: [["--from <alias>", "sender; default is this session's alias"]],
+    examples: [`claude-ipc compose`, `claude-ipc compose --from user`],
+    notes: ["Prompts on stderr, one answer per line; the note is sent as typed. Answers can be piped in."],
   },
   {
     name: "daemon",
