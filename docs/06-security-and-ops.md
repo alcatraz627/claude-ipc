@@ -94,8 +94,8 @@ This is a **local, single-user** system. Calibrate accordingly.
   session that ever registered (including ephemeral sub-agents and headless runs)
   would accumulate. The sweeper prunes peers offline longer than
   `registryRetentionS` (default 1 day, `CLAUDE_IPC_REGISTRY_RETENTION_S`) that
-  have no pending mail; `claude-ipc prune [--offline-for 30m|2h|1d]` does it on
-  demand. `claude-ipc tail` collapses offline peers to a count so the roster stays
+  have no pending mail; `claude-ipc prune [--offline-for 30m|2h|1d] [--dry-run]` does it on
+  demand and names who goes first. `claude-ipc tail` collapses offline peers to a count so the roster stays
   readable. A peer with queued messages is kept (it's a live mailbox).
 - **Logging**: the broker writes a size-rotated operational log at
   `~/.claude-ipc/logs/broker.log` (5 MB, one prior kept); launchd's stdout keeps
