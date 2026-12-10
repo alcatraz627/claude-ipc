@@ -315,6 +315,30 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     expect(captured("history")[0]).toMatchObject({ operator: true });
   });
 
+  test("a single-dash word is a flag, never body text: -h helps, -x is refused, and -- opens the body", async () => {
+    // -h after a verb prints that verb's page and sends nothing
+    expect(await cli(["send", "--to", "peer", "--from", "me", "-h"])).toBe(0);
+    expect(captured("send").length).toBe(0);
+    expect(await cli(["feedback", "-h"])).toBe(0);
+    expect(captured("send").length).toBe(0);
+    // an unknown single-dash word stops the command before anything is read or sent
+    for (const argv of [["send", "--to", "peer", "--from", "me", "-x", "hi"], ["who", "-x"], ["peers", "-x"], ["reply", "msg-1", "--from", "me", "-q", "ok"]]) {
+      errs = [];
+      seen = [];
+      expect(await cli(argv)).toBe(2);
+      expect(errs.join("\n")).toContain(`unknown option: -${argv.includes("-q") ? "q" : "x"}`);
+      expect(seen.length).toBe(0);
+    }
+    // a body that starts with a dash goes after a bare --
+    seen = [];
+    await cli(["send", "--to", "peer", "--from", "me", "--", "-x", "is", "the", "flag"]);
+    expect(captured("send")[0]).toMatchObject({ to: "peer", body: "-x is the flag" });
+    // a lone - is still a value (stdin for --body-file) and a negative number is still a value
+    seen = [];
+    await cli(["log", "--since", "-5"]);
+    expect(captured("history")[0]).toMatchObject({ since: -5 });
+  });
+
   // deliberately not covered: `compose --from` (interactive, needs a tty —
   // exercised by the compose flow itself), and verbs with empty allowlists.
 });

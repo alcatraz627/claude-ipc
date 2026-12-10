@@ -253,16 +253,25 @@ interface Parsed {
   flags: Record<string, FlagValue>;
   /** `-h` or `--help` appeared anywhere before a bare `--`. */
   help: boolean;
+  /** Single-dash words that are not `-h`; they are options this CLI does not have. */
+  badOptions: string[];
 }
 
 function parse(argv: string[]): Parsed {
   const cmd = argv[0] ?? "help";
   const positional: string[] = [];
   const flags: Record<string, FlagValue> = {};
+  const badOptions: string[] = [];
   let help = false;
+  let literal = false;
   for (let i = 1; i < argv.length; i++) {
     const t = argv[i] as string;
-    if (t === "-h" || t === "--help") {
+    // After a bare `--` every word is body text, even one that starts with a dash.
+    if (literal) {
+      positional.push(t);
+    } else if (t === "--") {
+      literal = true;
+    } else if (t === "-h" || t === "--help") {
       help = true;
     } else if (t.startsWith("--")) {
       const key = t.slice(2);
@@ -273,11 +282,13 @@ function parse(argv: string[]): Parsed {
       } else {
         flags[key] = true;
       }
+    } else if (/^-[^-]/.test(t)) {
+      badOptions.push(t);
     } else {
       positional.push(t);
     }
   }
-  return { cmd, positional, flags, help };
+  return { cmd, positional, flags, help, badOptions };
 }
 
 // The flags each command actually reads. Validated PER COMMAND, not globally: a flag
@@ -396,7 +407,7 @@ export function withinOneEdit(a: string, b: string): boolean {
 class OwnerPromptError extends Error {}
 
 export async function run(argv: string[], opts: { socketPath?: string; askPassword?: () => Promise<string | null> } = {}): Promise<number> {
-  const { cmd, positional, flags, help } = parse(argv);
+  const { cmd, positional, flags, help, badOptions } = parse(argv);
   const client = new Client(opts.socketPath ?? config.socketPath);
   // Small output goes through console.log (test-capturable, human-normal). A
   // large payload must use the process.stdout stream instead: Bun's console
@@ -432,6 +443,11 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
   }
   if (!verbHelp(cmd)) {
     console.error(`unknown command: ${cmd}  try: claude-ipc help`);
+    return 2;
+  }
+
+  if (badOptions.length) {
+    console.error(`unknown option: ${badOptions[0]}  try: claude-ipc help ${cmd}  (a body that starts with - goes after --)`);
     return 2;
   }
 
