@@ -43,6 +43,7 @@ describe("colour gate", () => {
     expect(colorEnabled(true, {})).toBe(true);
     expect(colorEnabled(true, { NO_COLOR: "1" })).toBe(false);
     expect(colorEnabled(false, {})).toBe(false);
+    expect(colorEnabled(true, { TERM: "dumb" })).toBe(false);
   });
 
   test("a frame carries escapes only when colour is on", async () => {

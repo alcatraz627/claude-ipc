@@ -27,12 +27,12 @@ interface Msg {
   ts: number;
 }
 
-/** Colour only on a terminal, and never when NO_COLOR is set (no-color.org). */
+/** Colour only on a terminal that can show it: never when NO_COLOR is set (no-color.org) or TERM is dumb. */
 export function colorEnabled(
   isTTY: boolean = Boolean(process.stdout.isTTY),
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return isTTY && !env.NO_COLOR;
+  return isTTY && !env.NO_COLOR && env.TERM !== "dumb";
 }
 
 function clock(ts: number): string {
