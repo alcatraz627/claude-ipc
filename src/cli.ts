@@ -1512,7 +1512,11 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           out(await monitorSnapshot(view, opts));
           return 0;
         }
-        return await runTail(view, opts);
+        const code = await runTail(view, opts);
+        // A quit can leave a broker read pending; its socket timer would hold the
+        // shell prompt for up to the request timeout. The screen is already restored
+        // and tail wrote nothing large, so end the process now.
+        process.exit(code);
       }
       default:
         out(USAGE);

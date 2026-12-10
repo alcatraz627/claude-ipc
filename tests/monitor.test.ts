@@ -9,9 +9,9 @@ import { EventEmitter } from "node:events";
 import { colorEnabled, monitorSnapshot, runTail, type TailIO } from "../src/monitor.ts";
 import { STATUS_GLYPH } from "../src/tui/theme.ts";
 
-const viewer = (peers: Array<{ alias: string; status: string }>) => ({
+const viewer = (peers: Array<{ alias: string; status: string }>, messages: unknown[] = []) => ({
   list: async () => ({ peers: peers.map((p) => ({ cwd: "/x", lastSeen: 0, ...p })) }),
-  history: async () => ({ messages: [] }),
+  history: async () => ({ messages }),
 });
 
 describe("monitor glyphs are the dashboard's glyphs", () => {
@@ -58,7 +58,7 @@ describe("tail keeps a way out", () => {
       pause() {},
     });
     const written: string[] = [];
-    const io = { stdin, stdout: { write: (s: string) => void written.push(s) } } as unknown as TailIO;
+    const io = { stdin, stdout: { rows: 24, write: (s: string) => void written.push(s) } } as unknown as TailIO;
     return { io, stdin, written };
   }
 
@@ -73,6 +73,56 @@ describe("tail keeps a way out", () => {
     expect(all).toContain("\x1b[?1049h"); // entered the alternate screen
     expect(all.endsWith("\x1b[?1049l")).toBe(true); // and left it last
     expect(stdin.raw).toEqual([true, false]);
+  });
+
+  test("two q presses delivered in one chunk still leave", async () => {
+    const { io, stdin } = fakeIO();
+    const done = runTail(viewer([]), { color: false }, io);
+    await Bun.sleep(30);
+    stdin.emit("data", Buffer.from("qq"));
+    expect(await Promise.race([done, Bun.sleep(500).then(() => "still running")])).toBe(0);
+  });
+
+  test("q leaves at once while a broker read is still in flight, and the late failure is swallowed", async () => {
+    const { io, stdin, written } = fakeIO();
+    const stalled = {
+      list: async () => ({ peers: [] }),
+      history: () => new Promise<never>((_, reject) => setTimeout(() => reject(new Error("broker did not reply")), 300)),
+    };
+    const done = runTail(stalled, { color: false }, io);
+    await Bun.sleep(30);
+    stdin.emit("data", Buffer.from("q"));
+    // the read has 270 ms left; leaving must not wait for it
+    expect(await Promise.race([done, Bun.sleep(150).then(() => "waited for the read")])).toBe(0);
+    expect(stdin.raw).toEqual([true, false]);
+    expect(written.join("").endsWith("\x1b[?1049l")).toBe(true);
+    await Bun.sleep(350); // the read now fails; that must not surface as an unhandled rejection
+  });
+
+  test("a full 80x24 frame keeps its first rows on screen", async () => {
+    const peers = Array.from({ length: 10 }, (_, i) => ({ alias: `p${i}`, status: "live" }));
+    const msgs = Array.from({ length: 10 }, (_, i) => ({
+      fromAlias: "a",
+      toAlias: "b",
+      kind: "inform",
+      corrId: null,
+      status: null,
+      errorCode: null,
+      body: `m${i}`,
+      ts: 1000 + i,
+    }));
+    const { io, stdin, written } = fakeIO();
+    const done = runTail(viewer(peers, msgs), { color: false }, io);
+    await Bun.sleep(30);
+    stdin.emit("data", Buffer.from("q"));
+    await done;
+    const clear = "\x1b[H\x1b[2J";
+    const draw = written.find((w) => w.startsWith(clear))!;
+    const lines = draw.slice(clear.length).split("\n");
+    // 24 rows: one more line, or a trailing newline, scrolls the top of the roster away
+    expect(lines.length).toBeLessThanOrEqual(24);
+    expect(lines[1]).toContain("peers (10 active");
+    expect(lines.at(-1)).toContain("q quit");
   });
 
   test("a bare Esc leaves too, an arrow key does not", async () => {

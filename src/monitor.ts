@@ -115,11 +115,20 @@ export interface TailIO {
     on: (ev: "data", fn: (b: Buffer) => void) => unknown;
     off: (ev: "data", fn: (b: Buffer) => void) => unknown;
   };
-  stdout: { write: (s: string) => unknown };
+  stdout: { rows?: number; write: (s: string) => unknown };
 }
 
 const ENTER_ALT = "\x1b[?1049h";
 const LEAVE_ALT = "\x1b[?1049l";
+
+// Cursor and function-key sequences: an arrow key must not read as a letter typed.
+const KEY_SEQUENCE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|O.)/g;
+
+/** True when a chunk of keystrokes holds a quit: q, Ctrl-C, or a lone Esc. */
+export function isQuitChunk(chunk: string): boolean {
+  if (chunk === "\x1b") return true;
+  return /[qQ\x03]/.test(chunk.replace(KEY_SEQUENCE, ""));
+}
 
 /**
  * The live loop: redraw once a second on the alternate screen, leave on
@@ -138,9 +147,7 @@ export async function runTail(
     stop = resolve;
   });
   const onData = (b: Buffer): void => {
-    const s = b.toString();
-    // a lone ESC is the key; arrow keys also start with ESC but carry more bytes
-    if (s === "q" || s === "Q" || s === "\x03" || s === "\x1b") stop();
+    if (isQuitChunk(b.toString())) stop();
   };
   io.stdout.write(ENTER_ALT);
   io.stdin.setRawMode?.(true);
@@ -152,9 +159,17 @@ export async function runTail(
   });
   try {
     while (!done) {
-      const frame = await monitorSnapshot(client, { ...opts, color: on });
-      if (done) break;
-      io.stdout.write(`\x1b[H\x1b[2J${frame}\n\n${footer}\n`);
+      // A quit must not wait on the broker: race the read against it. A read left
+      // behind is allowed to fail later without taking the process down.
+      const read = monitorSnapshot(client, { ...opts, color: on });
+      read.catch(() => {});
+      const frame = await Promise.race([read, stopped.then(() => null)]);
+      if (done || frame === null) break;
+      // the footer takes the last row, and the frame is cut to what is left, so
+      // the top of the roster is never what scrolls away
+      const lines = frame.split("\n");
+      const room = io.stdout.rows ? Math.max(1, io.stdout.rows - 1) : lines.length;
+      io.stdout.write(`\x1b[H\x1b[2J${lines.slice(0, room).join("\n")}\n${footer}`);
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([stopped, new Promise<void>((r) => (timer = setTimeout(r, 1000)))]);
       clearTimeout(timer);
