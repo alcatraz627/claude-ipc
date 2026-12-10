@@ -257,8 +257,12 @@ export class Client {
         const entries = db.loadRegistry();
         const sender = entries.find((row) => row.alias === args.from);
         const authenticated = !!sender?.token && sender.token === this.tokenFor(args.from);
-        if (ptr?.ownerQuote && (!authenticated || (db.sessionTokens(sender.sessionId)[0] ?? sessionToken(entries, sender.sessionId)) !== sender.token || sender.sessionId !== ptr.ownerQuote.sessionId)) {
-          throw new Error("Cannot bind the owner quote to the registered sender while the broker is down");
+        if (ptr?.ownerQuote) {
+          const tokens = db.sessionTokens(ptr.ownerQuote.sessionId);
+          const bound = tokens.length === 0 ? sessionToken(entries, ptr.ownerQuote.sessionId) : tokens.length === 1 ? tokens[0] : undefined;
+          if (!authenticated || bound !== sender.token || sender.sessionId !== ptr.ownerQuote.sessionId) {
+            throw new Error("Cannot bind the owner quote to the registered sender while the broker is down");
+          }
         }
         db.append(
           makeMessage({
@@ -296,9 +300,9 @@ export class Client {
     const sessionDir = join(this.tokensDir, "@sessions");
     const sessionKey = "sid-" + info.sessionId;
     const localSession = info.sessionId === invokingSession || (info.service && info.sessionId === `svc:${alias}`);
-    const held = alias === OWNER ? undefined : this.tokenFor(alias) ?? this.registeredTokens.get(info.sessionId)
-      ?? (sibling && sibling !== OWNER ? this.tokenFor(sibling) : undefined)
-      ?? (localSession ? readToken(sessionDir, sessionKey) : undefined);
+    const held = alias === OWNER ? undefined : (localSession ? readToken(sessionDir, sessionKey) : undefined)
+      ?? this.registeredTokens.get(info.sessionId) ?? this.tokenFor(alias)
+      ?? (sibling && sibling !== OWNER ? this.tokenFor(sibling) : undefined);
     const res = await this.call("register", { alias, ...info }, alias, held);
     if (alias !== OWNER && typeof res?.token === "string") {
       writeToken(this.tokensDir, alias, res.token);

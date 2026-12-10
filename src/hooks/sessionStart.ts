@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clearAliasForSession, readAliasForSession, writeAliasForSession } from "../aliasStore.ts";
 import { ttyForPid } from "../badge.ts";
-import { Client } from "../client.ts";
+import { BrokerError, Client } from "../client.ts";
 import { config } from "../config.ts";
 import { humanAge } from "../models.ts";
 import { aliasFor, bootDigest, deliverContext, emitContext, markOrphanShown, readHookInput } from "./shared.ts";
@@ -28,11 +28,8 @@ function isEphemeral(cwd: string): boolean {
  * back to the session id and don't drain or claim it. A broker that is DOWN throws a
  * connection error instead, and the durable-log drain still works, so ownership holds.
  */
-export function isRegisterRejection(e: unknown): boolean {
-  return (
-    e instanceof Error &&
-    (e.message.startsWith("alias_taken") || e.message.startsWith("bad_args") || e.message.startsWith("unauthorized"))
-  );
+export function isRegisterRejection(e: unknown): e is BrokerError {
+  return e instanceof BrokerError;
 }
 
 export async function main(): Promise<void> {
@@ -64,7 +61,7 @@ export async function main(): Promise<void> {
   // prove ownership, the mailbox isn't ours: draining it would hand their mail to
   // us. Track ownership and gate the drain on it. Broker-down is a different error
   // — the drain still works off local SQLite there, so ownership stays true.
-  let owned = true;
+  let refusal: string | null = null;
   try {
     await client.register(alias, {
       sessionId: input.session_id ?? `hook-${alias}`,
@@ -76,11 +73,11 @@ export async function main(): Promise<void> {
     }, readAliasForSession(input.session_id), input.session_id);
   } catch (e) {
     if (isRegisterRejection(e)) {
-      owned = false;
+      refusal = `claude-ipc: registration as "${alias}" refused (${e.message}). Backlog drain skipped.`;
       // A resumed session may find its old name taken since. Its recorded binding would
       // keep its hooks polling the new owner's mailbox, so drop it.
-      if (readAliasForSession(input.session_id) === alias) clearAliasForSession(input.session_id);
-      console.error(`[claude-ipc] can't register as "${alias}" (${(e as Error).message}); staying on the session id.`);
+      if (e.code === "alias_taken" && readAliasForSession(input.session_id) === alias) clearAliasForSession(input.session_id);
+      console.error(refusal);
     }
     // else: broker down at startup — the backlog drain below still works off the
     // durable log, so the offline-note guarantee holds.
@@ -88,20 +85,15 @@ export async function main(): Promise<void> {
 
   // Now that the name is ours, point the per-turn hooks at it. A session that lost the
   // race keeps no mapping and stays addressable as its session id, which it does own.
-  if (owned && input.session_id && alias !== input.session_id) {
+  if (!refusal && input.session_id && alias !== input.session_id) {
     writeAliasForSession(input.session_id, alias);
   }
-  const collision = owned
-    ? null
-    : `claude-ipc: the name "${alias}" isn't available (taken or reserved), so you are addressable as ` +
-      `${input.session_id} instead. Pick another with: claude-ipc register <name>`;
-
   // Drain the offline backlog independently: degraded mode reads it from SQLite,
   // so a session started while the broker is down still receives its queued notes.
   // Skipped when the alias is owned by another session — never drain their mailbox.
   let backlog: string | null = null;
   try {
-    if (owned) backlog = await deliverContext(client, alias, "resume", input.cwd ?? process.cwd());
+    if (!refusal) backlog = await deliverContext(client, alias, "resume", input.cwd ?? process.cwd());
   } catch (e) {
     // Don't block startup — but log to stderr so a buggy drain (broker up) is
     // visible in the hook debug log rather than silently dropping the backlog.
@@ -113,7 +105,7 @@ export async function main(): Promise<void> {
   // live count and points at the peers verb for the full list.
   let digest: string | null = null;
   try {
-    digest = await bootDigest(client, owned ? alias : (input.session_id ?? alias), input.session_id, cwd);
+    if (!refusal) digest = await bootDigest(client, alias, input.session_id, cwd);
   } catch {
     // broker down — the backlog drain above still works
   }
@@ -154,7 +146,7 @@ export async function main(): Promise<void> {
     // broker down — orphan surfacing is best-effort
   }
 
-  const parts = [digest, collision, backlog, orphanNote].filter((p): p is string => p !== null);
+  const parts = [digest, refusal, backlog, orphanNote].filter((p): p is string => p !== null);
   if (parts.length) emitContext("SessionStart", parts.join("\n\n"));
 }
 

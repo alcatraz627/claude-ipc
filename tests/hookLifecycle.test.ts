@@ -7,7 +7,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
@@ -44,6 +44,8 @@ describe("hook lifecycle — the wiring, not just the RPC", () => {
 
   beforeAll(async () => {
     const backend = new MemoryBackend();
+    const legacy = { sessionId: "sid-preupgrade", cwd: projDir, caps: [], pid: null, tty: null, lastSeen: 0, status: "offline" as const };
+    backend.saveRegistry(["older", "resume"].map(alias => ({ ...legacy, alias, token: "fixture-" + alias })));
     const registry = new Registry(backend, () => Math.floor(Date.now() / 1000), { idleS: 300, offlineS: 1800 });
     let idn = 0;
     const router = new Router(backend, registry, () => Math.floor(Date.now() / 1000), () => `msg-${++idn}`, null);
@@ -58,6 +60,20 @@ describe("hook lifecycle — the wiring, not just the RPC", () => {
   afterAll(() => {
     broker.stop();
     rmSync(projDir, { recursive: true, force: true });
+  });
+
+  test("SessionStart resumes a legacy sibling, drains its mail and explains a missing session token", async () => {
+    const session = { session_id: "sid-preupgrade", cwd: projDir, source: "resume" };
+    const first = await runHook("sessionStart.ts", { ...session, session_title: "unused-name" });
+    expect(first).toContain("session token");
+    expect(first).not.toContain("taken or reserved");
+    const client = new Client(sock, undefined, join(HOME, "tokens"));
+    await client.send({ from: "hl-mailer", to: "resume", kind: "inform", body: "queued before reconnect" });
+    writeFileSync(join(HOME, "tokens", "resume"), "fixture-resume", { mode: 0o600 });
+    const out = await runHook("sessionStart.ts", { ...session, session_title: "resume" });
+    expect(out).toContain("queued before reconnect");
+    writeFileSync(join(HOME, "tokens", "older"), "fixture-older", { mode: 0o600 });
+    expect(await runHook("sessionStart.ts", { ...session, session_title: "older" })).toContain("You are older");
   });
 
   test("sessionStart surfaces the dead predecessor on a FRESH start", async () => {

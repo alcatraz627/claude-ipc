@@ -1,3 +1,4 @@
+import { BrokerError } from "../src/client.ts";
 /**
  * The wake-path guards that shipped without a net.
  *
@@ -85,9 +86,9 @@ describe("an orphaned watcher exits instead of polling forever", () => {
 
 describe("a refused registration means the alias isn't ours (fall back, don't go deaf)", () => {
   test("taken / reserved / unauthorized are refusals", () => {
-    expect(isRegisterRejection(new Error("alias_taken: owned by another session"))).toBe(true);
-    expect(isRegisterRejection(new Error('bad_args: "ipc" is reserved'))).toBe(true);
-    expect(isRegisterRejection(new Error("unauthorized: not authorized"))).toBe(true);
+    expect(isRegisterRejection(new BrokerError("alias_taken", "owned by another session"))).toBe(true);
+    expect(isRegisterRejection(new BrokerError("bad_args", "reserved"))).toBe(true);
+    expect(isRegisterRejection(new BrokerError("unauthorized", "not authorized"))).toBe(true);
   });
 
   test("a broker that is DOWN is NOT a refusal — ownership holds, the durable drain still runs", () => {

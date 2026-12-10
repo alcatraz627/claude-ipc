@@ -55,8 +55,10 @@ export class Registry {
     }
     const bindings = new Map<string, string[]>();
     for (const e of this.entries.values()) {
-      if (e.token && !bindings.has(e.sessionId) && !backend.sessionTokens(e.sessionId).length) {
-        bindings.set(e.sessionId, [e.token]);
+      if (e.token && !backend.sessionTokens(e.sessionId).length) {
+        const candidates = bindings.get(e.sessionId) ?? [];
+        if (!candidates.includes(e.token)) candidates.push(e.token);
+        bindings.set(e.sessionId, candidates);
       }
     }
     if (migrated || bindings.size) this.snapshot(bindings);
@@ -86,9 +88,9 @@ export class Registry {
       takeover?: boolean;
     },
     presentedToken?: string,
-  ): { ok: boolean; replaced: boolean; token: string | null; previousSessionId?: string; heldLive?: boolean } {
+  ): { ok: boolean; replaced: boolean; token: string | null; previousSessionId?: string; heldLive?: boolean; sessionTokenRequired?: boolean } {
     const prev = this.entries.get(alias);
-    if (prev?.token && presentedToken !== prev.token) {
+    if (prev?.token && prev.sessionId !== info.sessionId && presentedToken !== prev.token) {
       return { ok: false, replaced: false, token: null }; // owned alias, wrong/missing token
     }
     // Holding the token proves little: every process of this user can read the file.
@@ -112,9 +114,11 @@ export class Registry {
     const svcRefresh = prev?.service === true;
     const replaced = !svcRefresh && prev !== undefined && prev.sessionId !== info.sessionId;
     const sessionId = svcRefresh ? prev!.sessionId : info.sessionId;
-    const bound = this.tokenForSession(sessionId);
-    if (bound && presentedToken !== bound) return { ok: false, replaced: false, token: null };
-    const token = bound ?? `tok-${crypto.randomUUID()}`;
+    const candidates = this.backend.sessionTokens(sessionId);
+    if (candidates.length && (!presentedToken || !candidates.includes(presentedToken))) {
+      return { ok: false, replaced: false, token: null, sessionTokenRequired: true };
+    }
+    const token = candidates.length ? presentedToken! : `tok-${crypto.randomUUID()}`;
     this.entries.set(alias, {
       alias,
       sessionId,
@@ -135,7 +139,7 @@ export class Registry {
       token,
     });
     this.touchSiblings(info.sessionId, alias); // registering IS a liveness signal for the whole session
-    this.snapshot(bound ? undefined : new Map([[sessionId, [token]]]));
+    this.snapshot(candidates.length === 1 ? undefined : new Map([[sessionId, [token]]]));
     return { ok: true, replaced, token, ...(replaced && prev ? { previousSessionId: prev.sessionId } : {}) };
   }
 
@@ -188,7 +192,8 @@ export class Registry {
   }
 
   tokenForSession(sessionId: string): string | undefined {
-    return this.backend.sessionTokens(sessionId)[0];
+    const tokens = this.backend.sessionTokens(sessionId);
+    return tokens.length === 1 ? tokens[0] : undefined;
   }
 
   /** The capability token registered for an alias, or null if unknown/legacy. */

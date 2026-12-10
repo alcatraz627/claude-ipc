@@ -221,6 +221,7 @@ export class Router {
       req.token,
     );
     if (!result.ok) {
+      if (result.sessionTokenRequired) return fail("unauthorized", "registering this session requires its original session token");
       return fail(
         "alias_taken",
         result.heldLive
