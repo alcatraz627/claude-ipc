@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { sanitizeAlias } from "../aliasStore.ts";
 import { ttyForPid } from "../badge.ts";
 import { config } from "../config.ts";
-import { makeMessage, withoutRole, type ContextPtr, type OwnerCard, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
+import { deliveryContext, makeMessage, withoutRole, type ContextPtr, type OwnerCard, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
 import {
   isProjectAddress,
   normalizeProjectPath,
@@ -266,7 +266,7 @@ export class Router {
     }
     const tok = this.registry.tokenOf(alias);
     if (tok) return req.token === tok ? { unverified: false } : { denied: fail("unauthorized", `not authorized to act as ${alias}`) };
-    if (!this.trust.tokensRequired) return { unverified: false };
+    if (!this.trust.tokensRequired) return { unverified: true };
     const grace = this.trust.tokenGraceUntil;
     if (grace != null && this.now() < grace) return { unverified: true };
     return {
@@ -523,6 +523,7 @@ export class Router {
     const msg = makeMessage({
       id,
       kind: a.kind,
+      senderAuthenticated: !actor.unverified,
       fromAlias: a.from,
       toAlias: a.to,
       ts: this.now(),
@@ -641,7 +642,7 @@ export class Router {
   private deliveryRole(message: Message, recipient?: string): Message {
     const address = message.toAlias === "*" ? recipient : message.toAlias;
     const dir = address && (isProjectAddress(address) ? projectPath(address) : this.registry.get(address)?.cwd);
-    const contextPtr = withoutRole(message.contextPtr);
+    const contextPtr = deliveryContext(message);
     const grant = dir && !contextPtr?.unverifiedIdentity && this.registry.coordinatorOver(message.fromAlias, dir);
     if (!grant) return { ...message, contextPtr };
     return { ...message, contextPtr: { cwd: "", sessionId: "", transcriptPath: "", ...contextPtr, coordinator: { project: grant.project } } };
@@ -957,6 +958,7 @@ export class Router {
       terminal,
       body: a.body ?? "",
       conversationId: origin.conversationId,
+      senderAuthenticated: !stamp,
       contextPtr: stamp,
     });
     this.backend.append(resp);
@@ -1027,6 +1029,7 @@ export class Router {
       terminal: a.terminal ?? true,
       body: a.body ?? "",
       conversationId: origin.conversationId,
+      senderAuthenticated: !stamp,
       contextPtr: stamp,
     });
     this.backend.append(resp);
@@ -1190,7 +1193,8 @@ export class Router {
         terminal: true,
         body: a.reason ?? "",
         conversationId: origin.conversationId,
-        contextPtr: stamp,
+        senderAuthenticated: !stamp,
+      contextPtr: stamp,
       });
       this.backend.append(resp);
       this.backend.enqueue(resp.id, origin.fromAlias);

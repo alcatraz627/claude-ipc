@@ -58,6 +58,12 @@ export function withoutRole(ptr: (ContextPtr & { tier?: unknown }) | null | unde
   return context;
 }
 
+export function deliveryContext(message: Message): ContextPtr | null {
+  const ptr = withoutRole(message.contextPtr);
+  if (message.fromAlias === "ipc" || message.senderAuthenticated === true) return ptr;
+  return { cwd: "", sessionId: "", transcriptPath: "", ...ptr, unverifiedIdentity: true };
+}
+
 /** A signed owner card forwarded by a peer, plus the id of the message it was copied from. */
 export interface RelayedCard {
   card: OwnerCard;
@@ -82,6 +88,7 @@ export interface OwnerCard {
 }
 
 export interface Message {
+  senderAuthenticated?: boolean; // Recorded at send time, outside caller-supplied context.
   id: string;
   kind: Kind;
   fromAlias: string;

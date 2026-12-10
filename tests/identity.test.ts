@@ -9,7 +9,7 @@ import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { Client } from "../src/client.ts";
 import { formatMessages } from "../src/hooks/shared.ts";
 import { config } from "../src/config.ts";
-import type { RegistryEntry } from "../src/models.ts";
+import { makeMessage, type RegistryEntry } from "../src/models.ts";
 import { PROTOCOL_VERSION, type Request } from "../src/protocol.ts";
 
 const tmpSock = (): string => `/tmp/cipc-${process.pid}-${Math.random().toString(36).slice(2, 10)}.sock`;
@@ -137,6 +137,11 @@ describe("tokens are mandatory: no token on record, no send, reply or cancel", (
     const workerTok = tok("worker");
     expect(router.handle(req("grant", { alias: "coord", role: "coordinator", project: "/p" }, workerTok))).toMatchObject({ ok: false, error: { code: "unauthorized" } });
     expect(router.handle(req("grant", { alias: "coord", role: "coordinator", project: "/p" }, owner))).toMatchObject({ ok: true });
+    const old = makeMessage({ id: "old", fromAlias: "coord", toAlias: "worker", kind: "inform", body: "archived note", ts: 100 });
+    backend.append(old);
+    backend.enqueue(old.id, "worker");
+    const legacy = router.handle(req("check", { alias: "worker" }, workerTok));
+    expect(legacy).toMatchObject({ ok: true, result: { messages: [{ contextPtr: { unverifiedIdentity: true } }] } });
     const roleOf = (token: string, ptr?: unknown) => {
       const r = router.handle(req("send", { from: "coord", to: "worker", kind: "inform", body: "do the parser next", contextPtr: ptr }, token)) as { ok: true; result: { msgId: string } };
       expect(backend.get(r.result.msgId)?.contextPtr?.coordinator).toBeUndefined();

@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clearAliasEverywhere, clearAliasForSession } from "./aliasStore.ts";
 import { config } from "./config.ts";
-import { makeMessage, sessionToken, withoutRole, type Message, type ContextPtr } from "./models.ts";
+import { deliveryContext, makeMessage, sessionToken, withoutRole, type Message, type ContextPtr } from "./models.ts";
 import { encodeFrame, FrameDecoder, PROTOCOL_VERSION, type Op, type Request, type Response } from "./protocol.ts";
 import { SqliteBackend } from "./storage/sqliteBackend.ts";
 
@@ -259,6 +259,7 @@ export class Client {
           makeMessage({
             id,
             kind: args.kind,
+            senderAuthenticated: authenticated,
             fromAlias: args.from,
             toAlias: args.to,
             ts: Math.floor(Date.now() / 1000),
@@ -271,7 +272,7 @@ export class Client {
         if (args.to !== "*") db.enqueue(id, args.to);
         return { msgId: id, recipients: args.to === "*" ? [] : [args.to], daemonDown: true };
       }
-      const offlineMessage = (m: Message) => ({ ...m, contextPtr: withoutRole(m.contextPtr) });
+      const offlineMessage = (m: Message) => ({ ...m, contextPtr: deliveryContext(m) });
       if (op === "check") {
         return { messages: db.pending(args.alias, { consume: args.consume ?? false }).map(offlineMessage), daemonDown: true };
       }

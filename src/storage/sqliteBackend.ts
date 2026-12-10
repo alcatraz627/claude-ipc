@@ -24,7 +24,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY, kind TEXT, from_alias TEXT, to_alias TEXT, body TEXT,
   conversation_id TEXT, corr_id TEXT, status TEXT, error_code TEXT,
-  terminal INTEGER, op TEXT, context_ptr TEXT, ttl_s INTEGER, ts REAL);
+  terminal INTEGER, op TEXT, context_ptr TEXT, ttl_s INTEGER, ts REAL, sender_authenticated INTEGER);
 CREATE INDEX IF NOT EXISTS ix_msg_corr ON messages(corr_id);
 CREATE INDEX IF NOT EXISTS ix_msg_ts   ON messages(ts);
 
@@ -83,6 +83,7 @@ interface MsgRow {
   terminal: number;
   op: string | null;
   context_ptr: string | null;
+  sender_authenticated: number | null;
   ttl_s: number | null;
   ts: number;
 }
@@ -121,6 +122,7 @@ interface RegRow {
 
 function toMessage(r: MsgRow): Message {
   return {
+    ...(r.sender_authenticated === 1 ? { senderAuthenticated: true } : {}),
     id: r.id,
     kind: r.kind as Kind,
     fromAlias: r.from_alias,
@@ -173,6 +175,12 @@ export class SqliteBackend implements StorageBackend {
     this.db.run("PRAGMA busy_timeout = 2000");
     this.db.run("PRAGMA foreign_keys = ON");
     this.db.exec(SCHEMA);
+    this.db.transaction(() => {
+      const columns = this.db.query("PRAGMA table_info(messages)").all() as { name: string }[];
+      if (!columns.some((c) => c.name === "sender_authenticated")) {
+        this.db.run("ALTER TABLE messages ADD COLUMN sender_authenticated INTEGER");
+      }
+    }).immediate();
     try {
       this.db.run("ALTER TABLE registry_snapshot ADD COLUMN tty TEXT");
     } catch {
@@ -229,8 +237,8 @@ export class SqliteBackend implements StorageBackend {
       .query(
         `INSERT OR IGNORE INTO messages
          (id, kind, from_alias, to_alias, body, conversation_id, corr_id, status,
-          error_code, terminal, op, context_ptr, ttl_s, ts)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          error_code, terminal, op, context_ptr, ttl_s, ts, sender_authenticated)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         m.id,
@@ -247,6 +255,7 @@ export class SqliteBackend implements StorageBackend {
         m.contextPtr ? JSON.stringify(m.contextPtr) : null,
         m.ttlS,
         m.ts,
+        m.senderAuthenticated ? 1 : null,
       );
   }
 
