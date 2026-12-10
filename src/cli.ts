@@ -1537,7 +1537,8 @@ let stdoutDrain: Promise<void> | null = null;
 let endAfterRun = false;
 
 if (import.meta.main) {
-  // exitCode + awaiting the big-write drain, never process.exit(): a hard exit
+  // exitCode + awaiting the big-write drain; the one process.exit() is a live
+  // tail's (it writes only small frames to a terminal). Elsewhere a hard exit
   // truncated piped output past ~64KB, and Bun's console channel can drop a
   // queued tail even at natural exit (nondeterministic — an earlier fix here
   // "verified" on one lucky run and was falsified on the next; see the pipe
