@@ -401,13 +401,10 @@ describe("over a real socket", () => {
     expect(registry.has("bfb")).toBe(false);
   });
 
-  test("--from user with no terminal still sends and warns the sender it carries no proof", async () => {
-    await client.register("user", { sessionId: "svc:user", cwd: "/", service: true });
+  test("a noninteractive CLI cannot open an owner session", async () => {
     setSession(undefined);
-    expect(await cli(["send", "--from", "user", "--to", "receiver", "--kind", "request", "--no-reply-expected", "please merge it"])).toBe(0);
-    expect(errs.join("\n")).toContain("no proof it came from the owner");
-    const box = (await client.check("receiver")) as { messages: Parameters<typeof formatMessages>[0] };
-    expect(formatMessages(box.messages, "receiver")).toContain("⟨request from user · unverified · unsigned · msg-1⟩");
+    expect(await run(["send", "--from", "user", "--to", "receiver", "message"], { socketPath: sock, askPassword: async () => null })).toBe(2);
+    expect((await client.check("receiver")).messages).toHaveLength(0);
   });
 
   test("a live session keeps its name; --takeover takes it and clears the old binding", async () => {

@@ -44,9 +44,16 @@ export class Registry {
     // senders were told it "went offline", and a broadcast skipped it entirely.
     // We don't know less after a restart than the snapshot says; assert exactly
     // that much and no more.
+    let migrated = false;
     for (const e of backend.loadRegistry()) {
-      this.entries.set(e.alias, { ...e });
+      if (e.alias === "user" && e.token) {
+        this.entries.set(e.alias, { ...e, token: null });
+        migrated = true;
+      } else {
+        this.entries.set(e.alias, { ...e });
+      }
     }
+    if (migrated) this.snapshot();
   }
 
   /**

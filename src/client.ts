@@ -208,7 +208,7 @@ export class Client {
     try {
       res = await request(this.socketPath, { v: PROTOCOL_VERSION, op, args, token });
     } catch (e) {
-      if (this.fallback) return this.degraded(op, args);
+      if (this.fallback && actingAlias !== OWNER) return this.degraded(op, args);
       throw e;
     }
     if (!res.ok) throw new BrokerError(res.error.code, res.error.message, res.error.data);

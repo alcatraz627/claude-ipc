@@ -43,6 +43,16 @@ describe("the user sentinel — broker guard", () => {
     router = new Router(backend, registry, () => clock, () => `msg-${++idn}`, null);
   });
 
+  test("warm start retires the shared owner credential while preserving the mailbox", () => {
+    const store = new MemoryBackend();
+    store.saveRegistry([{ alias: "user", sessionId: "svc:user", cwd: "/", caps: [], pid: null, tty: null,
+      lastSeen: clock, status: "offline", service: true, token: crypto.randomUUID() }]);
+    const restored = new Registry(store, () => clock, { idleS: 300, offlineS: 1800 });
+    expect(restored.get("user")?.service).toBe(true);
+    expect(restored.tokenOf("user") === null).toBe(true);
+    expect(store.loadRegistry()[0]?.token === null).toBe(true);
+  });
+
   test("a session cannot wear 'user' as its alias — the refusal names the real path", () => {
     const r = call("register", { alias: "user", sessionId: "sid-imposter" }) as Response;
     expect(r.ok).toBe(false);
