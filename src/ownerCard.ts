@@ -21,7 +21,9 @@ const REPLY_VERBS = new Set(["followup", "answer"]);
 /**
  * The exact bytes the owner's device signed: one line of JSON, keys in this order, no spaces.
  * A follow-up or an answer also signs the id of the card or question it is about, right after
- * the verb, so the same words cannot be moved onto another thread.
+ * the verb, so the same words cannot be moved onto another thread. An answer that says whether
+ * it settles the question signs that too, right after the parent; an answer signed before that
+ * field existed has no `terminal` key and is read as not settling.
  */
 export function cardSignedBytes(c: OwnerCard): string {
   return JSON.stringify({
@@ -29,6 +31,7 @@ export function cardSignedBytes(c: OwnerCard): string {
     id: c.id,
     verb: c.verb,
     ...(REPLY_VERBS.has(c.verb) ? { parent: c.parent ?? null } : {}),
+    ...(c.verb === "answer" && typeof c.terminal === "boolean" ? { terminal: c.terminal } : {}),
     project: c.project ?? null,
     session: c.session ?? null,
     text_sha256: createHash("sha256").update(c.text ?? "", "utf8").digest("hex"),
@@ -73,7 +76,8 @@ function checkSignedCard(card: OwnerCard, keysDir: string, now: number): Signatu
   const textOrNone = (v: unknown): boolean => v === null || v === undefined || typeof v === "string";
   if (
     typeof card.id !== "string" || typeof card.verb !== "string" || typeof card.text !== "string" || typeof card.created !== "number" ||
-    typeof card.expires !== "number" || typeof card.nonce !== "string" || !textOrNone(card.project) || !textOrNone(card.session)
+    typeof card.expires !== "number" || typeof card.nonce !== "string" || !textOrNone(card.project) || !textOrNone(card.session) ||
+    !(card.terminal === undefined || card.terminal === null || typeof card.terminal === "boolean")
   ) {
     return { ok: false, code: "incomplete", detail: "the card is missing a signed field, or one has the wrong type" };
   }

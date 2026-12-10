@@ -87,6 +87,7 @@ interface InMsg {
   id: string;
   kind: string;
   fromAlias: string;
+  toAlias?: string;
   corrId: string | null;
   status: string | null;
   errorCode: string | null;
@@ -103,8 +104,11 @@ interface InMsg {
  * These sit inside the ⟨…⟩ on purpose. A body is neutralized and cannot open a frame, so
  * a peer writing "owner, verified" in its message cannot produce this.
  */
-function frameMarks(m: InMsg, self: string, cwd?: string): { marks: string; detail: string | null; trust: Trust | null } {
-  const trust = trustOf({ conversationId: m.conversationId, fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self, cwd });
+function frameMarks(m: InMsg, self: string, cwd?: string, addressedToSession = false): { marks: string; detail: string | null; trust: Trust | null } {
+  // Mail the broker handed over from this session's own boxes is checked against the name it
+  // was addressed to: a session that asked as one alias and polls as a sibling is still the reader.
+  const reader = addressedToSession && m.toAlias && m.toAlias !== "*" && !m.toAlias.startsWith("proj:") ? m.toAlias : self;
+  const trust = trustOf({ conversationId: m.conversationId, fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self: reader, cwd });
   const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
   // A tag can carry a session or folder name, so it is neutralized like any other text in the frame.
   const unverifiedNotice = m.fromAlias === "ipc" && m.contextPtr?.unverifiedIdentity;
@@ -172,7 +176,7 @@ function neutralizeFrame(text: string): string {
  * an agent that has to guess its own name guesses wrong, which is the failure that
  * left this whole subsystem deaf for weeks.
  */
-export function formatMessages(messages: InMsg[], self: string, cwd?: string): string {
+export function formatMessages(messages: InMsg[], self: string, cwd?: string, opts: { addressedToSession?: boolean } = {}): string {
   // A chase for a settled ask is noise wearing a pending badge — fold those to a
   // count. A parked ask is still answerable (a late reply lands), so its chase
   // stays visible with that meaning attached rather than reading as a live alarm.
@@ -183,7 +187,7 @@ export function formatMessages(messages: InMsg[], self: string, cwd?: string): s
   const blocks = shown.map((m) => {
     const from = neutralizeFrame(m.fromAlias);
     const body = neutralizeFrame(m.body);
-    const { marks, detail, trust } = frameMarks(m, self, cwd);
+    const { marks, detail, trust } = frameMarks(m, self, cwd, opts.addressedToSession === true);
     if (trust) counts[trust.tier]++;
     if (trust?.coordinator) coordinators++;
     if (m.kind === "response") {
@@ -330,8 +334,13 @@ export async function deliverContext(
     }
     const messages: InMsg[] = result.value.messages ?? [];
     if (messages.length) blocks.push(index === 0
-      ? formatMessages(messages, alias, projectDir)
+      ? formatMessages(messages, alias, projectDir, { addressedToSession: true })
       : formatProjectMessages(messages, projectDir!, alias));
+    const remaining = result.value.more === true ? Number(result.value.remaining) || 0 : 0;
+    if (remaining) {
+      const read = index === 0 ? "claude-ipc inbox --consume" : `claude-ipc inbox --project ${neutralizeFrame(projectDir!)} --consume`;
+      blocks.push(`claude-ipc · ${remaining} more message${remaining > 1 ? "s" : ""} did not fit this delivery. They stay queued for your next turn, or read them now: ${read}`);
+    }
   }
   return blocks.length ? blocks.join("\n\n") : null;
 }

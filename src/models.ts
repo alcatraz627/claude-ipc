@@ -46,6 +46,9 @@ export interface ContextPtr {
   // Set by the broker, never the sender: this message went through the token grace window,
   // so nothing proved who sent it.
   unverifiedIdentity?: boolean;
+  // Set by the broker, never the sender: the registered session that asked the owner this
+  // question. A signed answer goes back only while that same session still holds the name.
+  askerSession?: string;
   // Set by the broker, never the sender: the sender holds the owner's coordinator grant
   // for the project the recipient works in.
   coordinator?: { project: string };
@@ -78,6 +81,11 @@ export interface OwnerCard {
   lane?: string | null;
   /** On a follow-up or an answer: the card or question it is about. Signed. */
   parent?: string | null;
+  /**
+   * On an answer: true when it settles the question, false for an interim word ("reviewing now").
+   * Signed when present. An answer signed without it never settles the question.
+   */
+  terminal?: boolean | null;
   project?: string | null;
   session?: string | null;
   text?: string;

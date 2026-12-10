@@ -477,7 +477,7 @@ export class Router {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
     // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.
-    const { unverifiedIdentity: _forged, cardParent: _parent, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
+    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
     const senderPtr = a.contextPtr ? (given as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
@@ -495,6 +495,11 @@ export class Router {
         sessionId: contextPtr?.sessionId ?? sender?.sessionId ?? "",
         expectReply: true,
       };
+    }
+    // A question to the owner remembers which session asked it, because the name it was
+    // asked under can pass to another session before the owner's signed answer arrives.
+    if (a.to === "user" && (a.kind === "query" || a.kind === "request") && sender && !actor.unverified) {
+      contextPtr = { transcriptPath: "", cwd: sender.cwd, sessionId: "", ...contextPtr, askerSession: sender.sessionId };
     }
 
     const id = this.newId();
@@ -714,27 +719,40 @@ export class Router {
       const page: Message[] = [];
       const selected = new Set<string>();
       const states = mode === "consume" ? this.stateMap(boxes) : null;
-      const envelope = Buffer.byteLength(JSON.stringify(ok({ messages: [] })));
+      // Room for the `more` and `remaining` fields a partial page carries.
+      const envelope = Buffer.byteLength(JSON.stringify(ok({ messages: [], more: true, remaining: Number.MAX_SAFE_INTEGER })));
       let bytes = envelope;
       let oversized: string | undefined;
-      scan: for (const box of boxes) {
+      const left = new Set<string>();
+      let full = false;
+      for (const box of boxes) {
         const rows = mode === "consume" ? this.backend.pending(box) : this.backend.queued(box);
         for (const message of rows) {
           if (selected.has(message.id) || (member && !this.stillOwedBy([message], member).length)) continue;
+          if (full) {
+            left.add(message.id);
+            continue;
+          }
           const decorated = this.annotateChases([message], recipient);
           const row = (states ? this.tagStates(decorated, states) : decorated)[0]!;
           const size = Buffer.byteLength(JSON.stringify(row));
           if (envelope + size > MAX_FRAME_BYTES) {
             oversized ??= row.id;
+            left.add(row.id);
             continue;
           }
           const added = size + (page.length ? 1 : 0);
-          if (bytes + added > MAX_FRAME_BYTES) break scan;
+          if (bytes + added > MAX_FRAME_BYTES) {
+            full = true;
+            left.add(row.id);
+            continue;
+          }
           bytes += added;
           page.push(row);
           selected.add(row.id);
         }
       }
+      for (const id of selected) left.delete(id);
       if (!page.length && oversized) {
         return fail("oversize", `Message ${oversized} exceeds the frame limit and remains queued.`, { id: oversized });
       }
@@ -745,7 +763,8 @@ export class Router {
           else if (pending!.has(id)) this.backend.markConsumed(id, box);
         }
       }
-      return ok({ messages: page });
+      // A page that stopped short says so, or a caller reads the first page as the whole inbox.
+      return ok({ messages: page, ...(left.size ? { more: true, remaining: left.size } : {}) });
     });
   }
 
@@ -949,6 +968,23 @@ export class Router {
       });
       if (!check.ok) return fail(check.code, check.detail);
       if (!card.nonce?.trim()) return fail("incomplete", "The answer card needs a nonce.");
+      // The card names the asker by alias, and an alias can change hands. The answer goes
+      // only to the session that asked, never to whoever holds the name now.
+      const askerSession = origin.contextPtr?.askerSession;
+      if (!askerSession) {
+        return fail("asker_unknown", "This question does not record which session asked it, so a signed answer cannot be sent. Nothing was delivered; ask the agent to send the question again.");
+      }
+      if (this.registry.get(origin.fromAlias)?.sessionId !== askerSession) {
+        return fail("asker_gone", `The session that asked this no longer holds ${origin.fromAlias}. Nothing was delivered and the question stays open.`);
+      }
+      // Whether the answer settles the question is part of what the owner signed.
+      const signedTerminal = card.terminal === true;
+      if (a.terminal !== undefined && a.terminal !== signedTerminal) {
+        return fail("terminal_mismatch", signedTerminal
+          ? "The owner signed this answer as final, so it cannot be sent as an interim reply."
+          : "The owner did not sign this answer as final, so it cannot settle the question.");
+      }
+      a.terminal = signedTerminal;
       contextPtr = { sessionId: "svc:user", cwd: "", transcriptPath: "", card, cardParent };
     }
     if (!origin) {
@@ -1024,6 +1060,13 @@ export class Router {
       senderAuthenticated: !stamp,
       contextPtr,
     });
+    // Settle nothing the asker could never read: the stored response carries the question's
+    // first line as well as the answer, so it can outgrow a delivery frame that each half fit.
+    const framed = this.tagStates(this.annotateChases([resp], origin.fromAlias), new Map([[resp.id, "delivered" as DeliveryState]]))[0]!;
+    const frameEnvelope = Buffer.byteLength(JSON.stringify(ok({ messages: [], more: true, remaining: Number.MAX_SAFE_INTEGER })));
+    if (frameEnvelope + Buffer.byteLength(JSON.stringify(framed)) > MAX_FRAME_BYTES) {
+      return fail("oversize", "This reply would be too large to deliver. Nothing was delivered and the question stays open; send a shorter reply.");
+    }
     const delivered = this.backend.withDeliveryTransaction(() => {
       if (card?.nonce && !this.backend.claimReplyNonce(card.nonce)) return false;
       this.backend.append(resp);

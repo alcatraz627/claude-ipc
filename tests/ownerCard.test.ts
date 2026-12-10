@@ -15,7 +15,8 @@ import { startBroker } from "../src/broker/server.ts";
 import { Client } from "../src/client.ts";
 import { run } from "../src/cli.ts";
 import { config } from "../src/config.ts";
-import { cardLines, formatMessages } from "../src/hooks/shared.ts";
+import { cardLines, deliverContext, formatMessages } from "../src/hooks/shared.ts";
+import { MAX_FRAME_BYTES } from "../src/protocol.ts";
 import type { ContextPtr, OwnerCard } from "../src/models.ts";
 import { cardSignedBytes, verifyOwnerCard } from "../src/ownerCard.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
@@ -243,7 +244,7 @@ describe("signed replies through the broker socket", () => {
     };
     const close = () => { broker.stop(); backend.close(); };
     const answer = (over: Partial<OwnerCard> = {}) =>
-      card({ verb: "answer", parent: corrId, nonce: corrId, text: "Approve", ...over });
+      card({ verb: "answer", parent: corrId, nonce: corrId, text: "Approve", terminal: true, ...over });
     const reply = (c: OwnerCard, body = "Approve", from = "user") =>
       client.reply({ corrId, from, body, contextPtr: ptr(c) });
 
@@ -324,6 +325,48 @@ describe("signed replies through the broker socket", () => {
         await client.reply({ from: "user", corrId, body: "Reject" });
         expect(formatMessages((await client.check("me")).messages, "me"))
           .toContain(`⟨response from user · unverified · unsigned · re ${corrId}⟩ Reject`);
+      });
+
+      test("a signed answer never reaches a session that took the asker's name", async () => {
+        await client.release("me");
+        await client.register("me", { sessionId: "sid-newcomer", cwd: "/work/alpha" });
+        await expect(reply(answer())).rejects.toMatchObject({ code: "asker_gone" });
+        expect(wakes).toEqual([]);
+        expect((await client.check("me")).messages).toHaveLength(0);
+        expect((await client.status(corrId, "me")).awaiting.state).toBe("open");
+      });
+
+      test("only a signed terminal flag settles the ask", async () => {
+        // Signed before the flag existed: still the owner's words, but never closing.
+        const legacy = answer({ terminal: undefined, nonce: "legacy" });
+        await expect(client.reply({ corrId, from: "user", body: "Approve", terminal: true, contextPtr: ptr(legacy) }))
+          .rejects.toMatchObject({ code: "terminal_mismatch" });
+        await reply(legacy);
+        expect((await client.status(corrId, "me")).awaiting.state).toBe("open");
+        expect((await client.check("me")).messages.at(-1)).toMatchObject({ terminal: false });
+        // The flag is inside the signature, so flipping it after signing breaks the card.
+        const interim = answer({ terminal: false, nonce: "interim" });
+        await expect(reply({ ...interim, terminal: true })).rejects.toMatchObject({ code: "bad_signature" });
+        await reply(interim);
+        expect((await client.status(corrId, "me")).awaiting.state).toBe("open");
+        await reply(answer({ nonce: "final" }));
+        expect((await client.status(corrId, "me")).awaiting.state).toBe("responded");
+      });
+
+      test("an answer too large to deliver is refused and leaves the ask open", async () => {
+        const { msgId } = await client.send({ from: "me", to: "user", kind: "query", body: "Q".repeat(MAX_FRAME_BYTES - 400) });
+        const big = card({ verb: "answer", parent: msgId, nonce: "big", text: "Approve", terminal: true });
+        await expect(client.reply({ corrId: msgId, from: "user", body: "Approve", contextPtr: ptr(big) }))
+          .rejects.toMatchObject({ code: "oversize" });
+        expect(backend.isAwaitingOpen(msgId)).toBe(true); // status would echo the 8 MiB question, so read the store
+        expect((await client.check("me")).messages).toHaveLength(0);
+      });
+
+      test("a signed answer verifies when the asker reads it under a sibling name", async () => {
+        await client.register("me-sibling", { sessionId: "sid-me", cwd: "/work/alpha" });
+        await reply(answer());
+        const frame = await deliverContext(client, "me-sibling", "hook");
+        expect(frame).toContain(`⟨response from user · owner, verified · signed card · re ${corrId}⟩`);
       });
     });
   }

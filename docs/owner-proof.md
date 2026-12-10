@@ -85,13 +85,33 @@ A follow-up on a card, or the owner's answer to an agent's question, is a card t
 | | Follow-up | Answer |
 |---|---|---|
 | Heading in the body | `Owner follow-up <id> on <parent>` | `Owner answer <id> on <parent>` |
-| Signed bytes | `parent` sits right after `verb`: `{"v":1,"id":…,"verb":"followup","parent":…,"project":…,…}` | the same, with `"verb":"answer"` |
+| Signed bytes | `parent` sits right after `verb`: `{"v":1,"id":…,"verb":"followup","parent":…,"project":…,…}` | the same, with `"verb":"answer"` and an optional `terminal` (see below) |
 
 The broker resolves the signed parent to a stored owner card or to a query or request addressed to `user`. It binds the reply to that conversation and refuses a conflicting conversation ID. The frame shows the parent ID and the first line of the original text. Every other verb signs the same bytes as before, without `parent`.
 
 A verified card is the owner's own message. It does not widen what the session may do, and a request still goes through accept or decline.
 
-For a broker `reply`, the owner supplies an `answer` card in `contextPtr.card`. Its parent must be the ID of the query or request addressed to `user`. The broker verifies the card against the asker and the reply body before delivery. It records the nonce with the response. A reused reply nonce returns `nonce_used` and leaves the inbox and ask alone. A reply without a card reads unsigned. Frontdesk can check the `SIGNED_REPLIES` export in `src/ownerCard.ts` for this capability.
+For a broker `reply`, the owner supplies an `answer` card in `contextPtr.card`. Its parent must be the ID of the query or request addressed to `user`. The broker verifies the card against the asker and the reply body before delivery. It records the nonce with the response. A reused reply nonce returns `nonce_used` and leaves the inbox and ask alone. A reply without a card reads unsigned.
+
+Whether a signed answer settles the question is part of the signature. An answer card that carries a boolean `terminal` signs it as `"terminal":true` or `"terminal":false`, right after `parent`:
+
+| Card | Effect on the ask |
+|---|---|
+| `terminal: true` | closes it |
+| `terminal: false` | leaves it open (an interim word) |
+| no `terminal` key | leaves it open (signed before the field existed) |
+
+A `terminal` flag on the reply request that differs from the signed one is refused with `terminal_mismatch`.
+
+The broker refuses a signed answer, delivers nothing and leaves the question open in three cases:
+
+| Code | When |
+|---|---|
+| `asker_gone` | the session that asked no longer holds the asking alias |
+| `asker_unknown` | the question was asked before the broker recorded which session asked |
+| `oversize` | the stored response would not fit one delivery frame |
+
+Frontdesk can check the `SIGNED_REPLIES` export in `src/ownerCard.ts` for this capability.
 
 Known limit for `send`: the same signed card can be delivered again to the session it was signed for until it expires. Frontdesk refuses a reused nonce at its own door, so this needs a process that can already send as `user`.
 

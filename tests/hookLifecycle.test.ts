@@ -96,6 +96,22 @@ describe("hook lifecycle — the wiring, not just the RPC", () => {
     expect(await runHook("userPromptSubmit.ts", session)).not.toContain("project mail arrived");
   });
 
+  test("prompt hook says how much mail did not fit, and the next turn brings it", async () => {
+    const alias = "hl-paged";
+    const session = { session_id: "sid-hl-paged", cwd: "/elsewhere", session_title: alias };
+    const client = new Client(sock, undefined, join(HOME, "tokens"));
+    await client.register(alias, { sessionId: session.session_id, cwd: "/elsewhere" });
+    for (const tag of ["first-half", "second-half"]) {
+      await client.send({ from: "hl-mailer", to: alias, kind: "inform", body: tag + "x".repeat(MAX_FRAME_BYTES / 2) });
+    }
+    const first = await runHook("userPromptSubmit.ts", session);
+    expect(first).toContain("first-half");
+    expect(first).toContain("1 more message did not fit this delivery");
+    const second = await runHook("userPromptSubmit.ts", session);
+    expect(second).toContain("second-half");
+    expect(second).not.toContain("did not fit");
+  });
+
   test("sessionStart surfaces the dead predecessor on a FRESH start", async () => {
     const out = await runHook("sessionStart.ts", {
       session_id: "sid-hl-fresh",

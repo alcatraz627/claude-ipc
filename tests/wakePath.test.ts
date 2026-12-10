@@ -143,7 +143,7 @@ describe("the wake path wakes an idle session", () => {
 
     const { msgId } = await client.send({ from: "bob", to: "user", kind: "request", body: "Approve the draft?\nDetails" });
     const now = Math.floor(Date.now() / 1000);
-    const card: OwnerCard = { id: "approval", verb: "answer", parent: msgId, session: "bob",
+    const card: OwnerCard = { id: "approval", verb: "answer", parent: msgId, terminal: true, session: "bob",
       text: "Approve the draft.", created: now, expires: now + 60, nonce: "draft-answer", sig: null };
     const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     writeFileSync(join(home, "test.pem"), pair.publicKey.export({ type: "spki", format: "pem" }));

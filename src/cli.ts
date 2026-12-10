@@ -1003,6 +1003,7 @@ export async function run(
           const self = resolveSelfAlias();
           const box = await client.checkProject(dir, consume, self);
           out(withReplyHints(box, self));
+          if (box?.more === true) console.error(`note: ${box.remaining} more message(s) did not fit this read; run the same command again for the next page.`);
           railIfPeerMail(box);
           return 0;
         }
@@ -1022,25 +1023,34 @@ export async function run(
           // it was a live incident class (wake counted one message twice, 2026-07-15).
           const merged = new Map<string, { id: string; kind: string; replyWith?: string }>();
           const oversize = new Map<string, unknown>();
+          // Every sibling read covers the whole session, so the last read's count is the current one.
+          let remaining = 0;
           for (const a of mine) {
             try {
-              const box = (await client.check(a, consume)) as { messages?: { id: string; kind: string; replyWith?: string }[] };
+              const box = (await client.check(a, consume)) as { messages?: { id: string; kind: string; replyWith?: string }[]; more?: boolean; remaining?: number };
               for (const m of withReplyHints({ messages: box.messages ?? [] }, a).messages ?? []) {
                 if (!merged.has(m.id)) merged.set(m.id, m);
               }
+              remaining = box.more === true ? Number(box.remaining) || 0 : 0;
             } catch (e) {
               if (e instanceof OwnerPromptError) throw e;
               if (e instanceof BrokerError && e.code === "oversize") oversize.set(e.message, e.data);
               // an unreadable sibling box is skipped, not fatal — `owed` names it
             }
           }
-          const all = { messages: [...merged.values()], ...(oversize.size ? { oversize: [...oversize.values()] } : {}) };
+          const all = {
+            messages: [...merged.values()],
+            ...(remaining ? { more: true, remaining } : {}),
+            ...(oversize.size ? { oversize: [...oversize.values()] } : {}),
+          };
+          if (remaining) console.error(`note: ${remaining} more message${remaining > 1 ? "s" : ""} did not fit this read; run the same command again for the next page.`);
           out(all);
           railIfPeerMail(all);
           return 0;
         }
         const box = await client.check(alias, consume);
         out(withReplyHints(box, alias));
+        if (box?.more === true) console.error(`note: ${box.remaining} more message(s) did not fit this read; run the same command again for the next page.`);
         railIfPeerMail(box);
         return 0;
       }
