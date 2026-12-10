@@ -513,7 +513,8 @@ export class Router {
         return fail("bad_args", "the conversation must match the signed reply's stored parent");
       }
       conversationId = parent.conversationId;
-      const firstLine = (parent.contextPtr?.card?.text ?? parent.body).trim().split(/\r?\n/, 1)[0] ?? "";
+      const parentText = parent.fromAlias === "user" ? parent.contextPtr?.card?.text ?? parent.body : parent.body;
+      const firstLine = parentText.trim().split(/\r?\n/, 1)[0] ?? "";
       contextPtr!.cardParent = { id: card.parent, firstLine, conversationId };
     }
     const msg = makeMessage({
