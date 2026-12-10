@@ -133,30 +133,48 @@ export async function runTail(
   opts: SnapshotOpts = {},
   io: TailIO = { stdin: process.stdin as unknown as TailIO["stdin"], stdout: process.stdout },
 ): Promise<number> {
-  let stop: () => void = () => {};
-  const stopped = new Promise<null>((resolve) => {
-    stop = () => resolve(null);
-  });
+  let quit = false;
+  let wake: () => void = () => {};
   const onData = (b: Buffer): void => {
-    if (isQuitChunk(b.toString())) stop();
+    if (!isQuitChunk(b.toString())) return;
+    quit = true;
+    wake();
   };
   io.stdin.setRawMode?.(true);
   io.stdin.resume();
   io.stdin.on("data", onData);
   try {
+    // Waits park on `wake` rather than racing a long-lived promise: every race
+    // would leave a handler on it until tail ends, one more per redraw.
     for (;;) {
-      // A quit must not wait on a stalled broker read, so the read is raced
-      // against it; a read left behind may fail later without taking tail down.
+      // A quit must not wait on a stalled broker read; a read left behind may
+      // fail later without taking tail down.
       const read = monitorSnapshot(client, { ...opts, quitHint: true });
-      read.catch(() => {});
-      const frame = await Promise.race([read, stopped]);
-      if (frame === null) return 0;
+      let frame = "";
+      let failed: { error: unknown } | undefined;
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+        read.then(
+          (f) => {
+            frame = f;
+            resolve();
+          },
+          (e) => {
+            failed = { error: e };
+            resolve();
+          },
+        );
+      });
+      if (quit) return 0;
+      if (failed) throw failed.error;
       io.stdout.write(`\x1b[2J\x1b[H${frame}\n`);
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const tick = new Promise<"tick">((r) => (timer = setTimeout(() => r("tick"), 1000)));
-      const next = await Promise.race([tick, stopped]);
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+        timer = setTimeout(resolve, 1000);
+      });
       clearTimeout(timer);
-      if (next === null) return 0;
+      if (quit) return 0;
     }
   } finally {
     io.stdin.off("data", onData);

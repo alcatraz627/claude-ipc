@@ -103,6 +103,13 @@ describe("tail keeps a way out", () => {
     await Bun.sleep(350); // the read now fails; that must not surface as an unhandled rejection
   });
 
+  test("a read that fails while tail is live ends it with that error, raw mode restored", async () => {
+    const { io, stdin } = fakeIO();
+    const broken = { list: async () => ({ peers: [] }), history: async () => Promise.reject(new Error("history refused")) };
+    await expect(runTail(broken, { color: false }, io)).rejects.toThrow("history refused");
+    expect(stdin.raw).toEqual([true, false]);
+  });
+
   test("a frame taller than the terminal is drawn whole, not cut to a row budget", async () => {
     const peers = Array.from({ length: 21 }, (_, i) => ({ alias: `p${i}`, status: "live" }));
     const msgs = Array.from({ length: 10 }, (_, i) => ({
