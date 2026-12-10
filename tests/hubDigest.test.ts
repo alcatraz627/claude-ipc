@@ -69,8 +69,8 @@ function suite(name: string, makeBackend: () => StorageBackend): void {
       expect(r.ok).toBe(true);
       return r.result as Record<string, unknown>;
     };
-    const reg = (alias: string, sid: string, cwd: string) => {
-      const r = okOf(call("register", { alias, sessionId: sid, cwd }));
+    const reg = (alias: string, sid: string, cwd: string, sibling?: string) => {
+      const r = okOf(call("register", { alias, sessionId: sid, cwd }, sibling));
       tokens.set(alias, r.token as string);
     };
 
@@ -87,7 +87,7 @@ function suite(name: string, makeBackend: () => StorageBackend): void {
       router = new Router(backend, registry, () => clock, () => `msg-${++idn}`, null, (a) => notified.push(a));
 
       reg("lane-a", "sid-A", "/proj/w");
-      reg("lane-a2", "sid-A", "/proj/w");
+      reg("lane-a2", "sid-A", "/proj/w", "lane-a");
       reg("sender", "sid-B", "/proj/w");
 
       // an owed ask with a reply-by budget + an inform to the sibling box

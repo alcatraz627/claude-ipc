@@ -16,8 +16,19 @@ describe("A1 · heartbeats and registration refresh the whole session, not one a
     now = 1000;
     registry = new Registry(new MemoryBackend(), () => now, { idleS: 300, offlineS: 1800 });
     registry.register("boot-name", { sessionId: "sid-1", cwd: "/w" });
-    registry.register("session-name", { sessionId: "sid-1", cwd: "/w" }); // the dual-alias shape
+    registry.register("session-name", { sessionId: "sid-1", cwd: "/w" }, registry.tokenOf("boot-name")!); // the dual-alias shape
     registry.register("stranger", { sessionId: "sid-2", cwd: "/x" });
+  });
+
+  test("a live or offline session gives sibling names its original token", () => {
+    for (const offline of [false, true]) {
+      if (offline) registry.leave("boot-name");
+      const info = { sessionId: "sid-1", cwd: "/w" };
+      const alias = offline ? "offline-name" : "live-name";
+      const token = registry.tokenOf("boot-name")!;
+      expect(registry.register(alias, info).ok).toBe(false);
+      expect(registry.register(alias, info, token).token === token).toBe(true);
+    }
   });
 
   test("a heartbeat through one alias refreshes its sibling — statuses can never split", () => {
@@ -31,7 +42,7 @@ describe("A1 · heartbeats and registration refresh the whole session, not one a
 
   test("registering a new alias also refreshes the session's existing aliases", () => {
     now = 3000;
-    registry.register("third-name", { sessionId: "sid-1", cwd: "/w" });
+    registry.register("third-name", { sessionId: "sid-1", cwd: "/w" }, registry.tokenOf("boot-name")!);
     expect(registry.get("boot-name")?.lastSeen).toBe(3000);
     expect(registry.get("session-name")?.lastSeen).toBe(3000);
   });

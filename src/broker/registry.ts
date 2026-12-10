@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.ts";
-import type { Grant, OwnerSession, RegistryEntry } from "../models.ts";
+import { sessionToken, type Grant, type OwnerSession, type RegistryEntry } from "../models.ts";
 import { withinProject } from "../projectAddress.ts";
 import type { StorageBackend } from "../storage/base.ts";
 
@@ -105,11 +105,13 @@ export class Registry {
     // coupling it to a human session's sid would drag its liveness along (LOW-2)
     const svcRefresh = prev?.service === true;
     const replaced = !svcRefresh && prev !== undefined && prev.sessionId !== info.sessionId;
-    const keep = prev?.token && presentedToken === prev.token;
-    const token = keep ? prev.token : `tok-${crypto.randomUUID()}`;
+    const sessionId = svcRefresh ? prev!.sessionId : info.sessionId;
+    const bound = this.tokenForSession(sessionId);
+    if (bound && presentedToken !== bound) return { ok: false, replaced: false, token: null };
+    const token = bound ?? `tok-${crypto.randomUUID()}`;
     this.entries.set(alias, {
       alias,
-      sessionId: svcRefresh ? prev!.sessionId : info.sessionId,
+      sessionId,
       cwd: info.cwd,
       caps: info.caps ?? [],
       pid: info.pid ?? null,
@@ -177,6 +179,10 @@ export class Registry {
     const h = sha256(token);
     const now = this.now();
     return this.ownerSessions.some((o) => o.tokenSha256 === h && (o.expiresAt === null || o.expiresAt > now));
+  }
+
+  tokenForSession(sessionId: string): string | undefined {
+    return sessionToken(this.entries.values(), sessionId);
   }
 
   /** The capability token registered for an alias, or null if unknown/legacy. */

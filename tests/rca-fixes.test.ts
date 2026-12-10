@@ -33,8 +33,8 @@ describe("rca fixes — router level", () => {
     expect(r.ok).toBe(false);
     return r.error!.code;
   };
-  const reg = (alias: string, sid: string, cwd = "/w") => {
-    const r = okOf(call("register", { alias, sessionId: sid, cwd }));
+  const reg = (alias: string, sid: string, cwd = "/w", sibling?: string) => {
+    const r = okOf(call("register", { alias, sessionId: sid, cwd }, sibling));
     tokens.set(alias, r.token as string);
   };
 
@@ -86,7 +86,7 @@ describe("rca fixes — router level", () => {
     });
 
     test("acting refreshes sibling aliases of the same session", () => {
-      reg("alice-2", "sA");
+      reg("alice-2", "sA", "/w", "alice");
       clock += 600;
       okOf(call("reply", { from: "alice", corrId: seedAsk("bob", "alice"), body: "ans" }, "alice"));
       const peers = okOf(call("list", {})).peers as { alias: string; status: string }[];
@@ -183,7 +183,7 @@ describe("rca fixes — router level", () => {
   describe("party-scoping is sibling-aware (B12 — found in the post-deploy round-trip)", () => {
     test("show/status renders the body for a message addressed to a SIBLING alias of the caller", () => {
       reg("dream-main", "sid-dream");
-      reg("dream-alt", "sid-dream"); // same session, two names
+      reg("dream-alt", "sid-dream", "/w", "dream-main"); // same session, two names
       // addressed to the SIBLING; caller presents dream-main's token
       const sent = okOf(call("send", { from: "alice", to: "dream-alt", kind: "inform", body: "secret for the dream lane" }, "alice"));
       const res = okOf(call("status", { msgId: sent.msgId as string }, "dream-main"));

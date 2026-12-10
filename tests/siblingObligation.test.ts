@@ -16,8 +16,8 @@ describe("a reply from a sibling alias clears the obligation on the addressed al
   let idn = 0;
   const tokens = new Map<string, string>();
 
-  const reg = (alias: string, sessionId: string): void => {
-    const r = router.handle({ v: 1, op: "register", args: { alias, sessionId, cwd: "/w" } } as Request);
+  const reg = (alias: string, sessionId: string, sibling?: string): void => {
+    const r = router.handle({ v: 1, op: "register", token: sibling ? tokens.get(sibling) : undefined, args: { alias, sessionId, cwd: "/w" } } as Request);
     tokens.set(alias, (r as { result: { token: string } }).result.token);
   };
   const send = (from: string, to: string, kind = "query"): string => {
@@ -35,7 +35,7 @@ describe("a reply from a sibling alias clears the obligation on the addressed al
     registry = new Registry(backend, () => 1000, { idleS: 300, offlineS: 1800 });
     router = new Router(backend, registry, () => 1000, () => `msg-${++idn}`, 60);
     reg("vb-opus", "sid-1");
-    reg("catch-fbl", "sid-1"); // sibling alias, same session
+    reg("catch-fbl", "sid-1", "vb-opus"); // sibling alias, same session
     reg("peer", "sid-2");
   });
 

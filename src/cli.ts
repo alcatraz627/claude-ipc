@@ -557,7 +557,7 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
           tty: flags.tty ? String(flags.tty) : undefined,
           service,
           takeover: flags.takeover === true,
-        })) as { replaced?: boolean };
+        }, service ? undefined : readAliasForSession(sid))) as { replaced?: boolean };
         if (!service) writeAliasForSession(sid, alias); // the side-file is session plumbing; services have none
         // Print a confirmation, NOT the raw capability token that register returns — it is
         // a secret (whoever holds it can act as this alias), and dumping it to stdout puts

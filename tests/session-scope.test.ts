@@ -30,8 +30,8 @@ describe("session-scope invariant — personal mailbox ops span all of a session
     expect(r.ok).toBe(true);
     return r.result as Record<string, unknown>;
   };
-  const reg = (alias: string, sid: string, cwd = "/w") => {
-    const r = okOf(call("register", { alias, sessionId: sid, cwd }));
+  const reg = (alias: string, sid: string, cwd = "/w", sibling?: string) => {
+    const r = okOf(call("register", { alias, sessionId: sid, cwd }, sibling));
     tokens.set(alias, r.token as string);
   };
 
@@ -44,7 +44,7 @@ describe("session-scope invariant — personal mailbox ops span all of a session
     router = new Router(backend, registry, () => clock, () => `msg-${++idn}`, null);
     // One session, two aliases (the vb-fable shape: a first name + a rebind).
     reg("lane-primary", "sid-lane");
-    reg("lane-sibling", "sid-lane");
+    reg("lane-sibling", "sid-lane", "/w", "lane-primary");
     reg("sender", "sid-sender");
     // Distinct mail to each of the session's two boxes.
     okOf(call("send", { from: "sender", to: "lane-primary", kind: "inform", body: "for-primary" }, "sender"));

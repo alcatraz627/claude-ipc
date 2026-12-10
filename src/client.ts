@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clearAliasEverywhere, clearAliasForSession } from "./aliasStore.ts";
 import { config } from "./config.ts";
-import { makeMessage, withoutRole, type Message, type ContextPtr } from "./models.ts";
+import { makeMessage, sessionToken, withoutRole, type Message, type ContextPtr } from "./models.ts";
 import { encodeFrame, FrameDecoder, PROTOCOL_VERSION, type Op, type Request, type Response } from "./protocol.ts";
 import { SqliteBackend } from "./storage/sqliteBackend.ts";
 
@@ -155,6 +155,7 @@ const OWNER = "user";
 
 export class Client {
   // An owner session's token, held only in this object's memory (see unlockOwner).
+  private readonly registeredTokens = new Map<string, string>();
   private ownerToken: string | undefined;
 
   /**
@@ -202,9 +203,9 @@ export class Client {
   // Results are intentionally loosely typed at this boundary; callers assert shape.
   // `actingAlias` names the identity this op acts as; its capability token (if we
   // hold one) is attached so the broker can authorize ownership-bearing ops.
-  private async call(op: Op, args: Record<string, unknown>, actingAlias?: string): Promise<any> {
+  private async call(op: Op, args: Record<string, unknown>, actingAlias?: string, registrationToken?: string): Promise<any> {
     let res: Response;
-    const token = actingAlias ? this.tokenFor(actingAlias) : undefined;
+    const token = registrationToken ?? (actingAlias ? this.tokenFor(actingAlias) : undefined);
     try {
       res = await request(this.socketPath, { v: PROTOCOL_VERSION, op, args, token });
     } catch (e) {
@@ -248,9 +249,10 @@ export class Client {
         if (card?.sig && (card.verb === "answer" || card.verb === "followup")) {
           throw new Error("A signed reply needs the broker to bind its parent conversation");
         }
-        const sender = db.loadRegistry().find((row) => row.alias === args.from);
+        const entries = db.loadRegistry();
+        const sender = entries.find((row) => row.alias === args.from);
         const authenticated = !!sender?.token && sender.token === this.tokenFor(args.from);
-        if (ptr?.ownerQuote && (!authenticated || sender?.sessionId !== ptr.ownerQuote.sessionId)) {
+        if (ptr?.ownerQuote && (!authenticated || sessionToken(entries, ptr.ownerQuote.sessionId) !== sender.token || sender.sessionId !== ptr.ownerQuote.sessionId)) {
           throw new Error("Cannot bind the owner quote to the registered sender while the broker is down");
         }
         db.append(
@@ -282,11 +284,16 @@ export class Client {
     }
   }
 
-  async register(alias: string, info: RegisterInfo): Promise<any> {
+  async register(alias: string, info: RegisterInfo, sibling?: string): Promise<any> {
     // Present any token we already hold (proves a reconnect) and persist the one
     // the broker returns, so later ops from this and sibling processes authorize.
-    const res = await this.call("register", { alias, ...info }, alias);
-    if (alias !== OWNER && res && typeof res === "object" && typeof res.token === "string") writeToken(this.tokensDir, alias, res.token);
+    const held = alias === OWNER ? undefined : this.tokenFor(alias) ?? this.registeredTokens.get(info.sessionId)
+      ?? (sibling && sibling !== OWNER ? this.tokenFor(sibling) : undefined);
+    const res = await this.call("register", { alias, ...info }, alias, held);
+    if (alias !== OWNER && typeof res?.token === "string") {
+      writeToken(this.tokensDir, alias, res.token);
+      this.registeredTokens.set(info.sessionId, res.token);
+    }
     // The session this name came from must stop polling its mailbox. Its hooks read the
     // binding on every turn, and the shared token file would let them keep taking the mail.
     if (res?.replaced && typeof res.previousSessionId === "string") clearAliasForSession(res.previousSessionId);

@@ -470,7 +470,7 @@ export class Router {
     // A service's own row is the source of its label, so a receiver can tell a tool from
     // a session without trusting anything the sender wrote about itself.
     const sender = this.registry.get(a.from);
-    if (a.contextPtr?.ownerQuote && (actor.unverified || !sender || a.contextPtr.ownerQuote.sessionId !== sender.sessionId)) {
+    if (a.contextPtr?.ownerQuote && (!req.token || !sender || this.registry.tokenForSession(sender.sessionId) !== req.token || a.contextPtr.ownerQuote.sessionId !== sender.sessionId)) {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
     // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.

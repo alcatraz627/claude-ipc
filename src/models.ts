@@ -136,6 +136,13 @@ export interface Awaiting {
   closedReason: "responded" | "timeout" | "cancelled" | "ghosted" | "parked" | null;
 }
 
+export function sessionToken(entries: Iterable<RegistryEntry>, sessionId: string): string | undefined {
+  for (const entry of entries) {
+    if (entry.sessionId === sessionId && entry.token) return entry.token;
+  }
+  return undefined;
+}
+
 export interface RegistryEntry {
   alias: string;
   sessionId: string;

@@ -73,7 +73,7 @@ export async function main(): Promise<void> {
       // Resolve the tty here (in this short-lived hook) rather than letting the
       // broker spawn `ps` on its event loop. Explicit env override wins.
       tty: process.env.CLAUDE_IPC_TTY ?? ttyForPid(process.ppid) ?? undefined,
-    });
+    }, readAliasForSession(input.session_id));
   } catch (e) {
     if (isRegisterRejection(e)) {
       owned = false;

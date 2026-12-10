@@ -16,10 +16,10 @@ describe("A2 · a send to your own session is refused", () => {
   let idn = 0;
   const tokens = new Map<string, string>();
 
-  const reg = (alias: string, sessionId: string): void => {
+  const reg = (alias: string, sessionId: string, sibling?: string): void => {
     const res = router.handle({
       v: 1,
-      op: "register",
+      op: "register", token: sibling ? tokens.get(sibling) : undefined,
       args: { alias, sessionId, cwd: "/w" },
     } as Request);
     if (!res.ok) throw new Error(`register ${alias} failed`);
@@ -36,7 +36,7 @@ describe("A2 · a send to your own session is refused", () => {
     registry = new Registry(backend, () => 1000, { idleS: 300, offlineS: 1800 });
     router = new Router(backend, registry, () => 1000, () => `msg-${++idn}`, 60);
     reg("me-a", "sid-one");
-    reg("me-b", "sid-one"); // same session, second alias — the vb-opus/catch-fbl-7c shape
+    reg("me-b", "sid-one", "me-a"); // same session, second alias — the vb-opus/catch-fbl-7c shape
     reg("peer", "sid-two");
   });
 
