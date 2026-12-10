@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { FrameDecoder, encodeFrame, MAX_FRAME_BYTES } from "../src/protocol.ts";
+import { FrameDecoder, encodeFrame, encodeResponse, MAX_FRAME_BYTES } from "../src/protocol.ts";
 
 function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
   const out = new Uint8Array(a.byteLength + b.byteLength);
@@ -40,6 +40,14 @@ describe("protocol framing", () => {
 
   test("rejects an oversize frame on encode", () => {
     expect(() => encodeFrame({ huge: "x".repeat(MAX_FRAME_BYTES + 1) })).toThrow();
+  });
+
+  test("an oversize response becomes a structured error and the next response encodes normally", () => {
+    const decoder = new FrameDecoder();
+    expect(decoder.push(encodeResponse({ ok: true, result: "x".repeat(MAX_FRAME_BYTES) }))).toMatchObject([
+      { ok: false, error: { code: "bad_frame" } },
+    ]);
+    expect(decoder.push(encodeResponse({ ok: true, result: 1 }))).toEqual([{ ok: true, result: 1 }]);
   });
 
   test("rejects an oversize declared length on decode", () => {

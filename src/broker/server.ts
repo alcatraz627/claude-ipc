@@ -11,7 +11,7 @@
 import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { config } from "../config.ts";
-import { encodeFrame, FrameDecoder, type Request, type Response } from "../protocol.ts";
+import { encodeResponse, FrameDecoder, type Request, type Response } from "../protocol.ts";
 import type { StorageBackend } from "../storage/base.ts";
 import { brokerLog } from "./log.ts";
 import { Registry } from "./registry.ts";
@@ -90,7 +90,7 @@ export function startBroker(opts: {
       data(socket, data) {
         const answer = (frame: Request, res: Response): void => {
           if (!res.ok) opts.onRefusal?.(frame, res.error.code);
-          socket.data.outbox.push(encodeFrame(res));
+          socket.data.outbox.push(encodeResponse(res));
           pump(socket);
         };
         try {
@@ -105,14 +105,14 @@ export function startBroker(opts: {
                 res = { ok: false, error: { code: "internal", message: e instanceof Error ? e.message : String(e) } };
               }
               answer(frame, res);
-            });
+            }).catch(() => { socket.end(); });
           }
         } catch {
           // A malformed or oversized frame throws out of the decoder and desyncs
           // this length-prefixed stream — it can't be resynced. Reply with one
           // error frame (best-effort) and drop the connection. The throw must
           // never escape this callback: that would crash the whole broker.
-          socket.data.outbox.push(encodeFrame({ ok: false, error: { code: "bad_frame", message: "unparseable frame" } }));
+          socket.data.outbox.push(encodeResponse({ ok: false, error: { code: "bad_frame", message: "unparseable frame" } }));
           pump(socket);
           socket.end();
           return;

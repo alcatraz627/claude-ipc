@@ -68,6 +68,15 @@ export function encodeFrame(value: unknown): Uint8Array {
   return out;
 }
 
+/** Keep a response serialization failure local to the request that produced it. */
+export function encodeResponse(response: Response): Uint8Array {
+  try {
+    return encodeFrame(response);
+  } catch {
+    return encodeFrame({ ok: false, error: { code: "bad_frame", message: "response cannot fit in a protocol frame" } });
+  }
+}
+
 /**
  * Reassembles frames from a byte stream. Feed bytes with push(); it returns the
  * complete frames now available, buffering any trailing partial frame.
