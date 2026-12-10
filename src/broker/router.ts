@@ -20,7 +20,7 @@ import {
   sameLineage,
   withinProject,
 } from "../projectAddress.ts";
-import { HUB_CONTRACT_VERSION, PROTOCOL_VERSION, type Request, type Response } from "../protocol.ts";
+import { HUB_CONTRACT_VERSION, MAX_FRAME_BYTES, PROTOCOL_VERSION, type Request, type Response } from "../protocol.ts";
 import { checkLoginPassword } from "../loginCheck.ts";
 import { owesReply } from "../owed.ts";
 import { sameSignedCard } from "../ownerCard.ts";
@@ -702,25 +702,39 @@ export class Router {
   /** Hand a hook the alias's freshly-queued messages exactly once (idempotent inject). */
   private deliver(req: Request): Response {
     const a = req.args as { alias?: string; via?: DeliveredVia; project?: string };
-    if (a.project) {
-      const denied = this.requireProjectMember(req, a.project); // claiming is member-only
-      if (denied) return denied;
-      const messages = this.projectMailboxes(a.project).flatMap((addr) =>
-        this.backend.claimForDelivery(addr, a.via ?? "hook"),
-      );
-      // Don't hand a session work that somebody else already took, or work it passed on.
-      return ok({ messages: this.annotateChases(this.stillOwedBy(messages, this.aliasOfToken(req))) });
-    }
-    if (!a.alias) return fail("bad_args", "deliver needs alias");
-    const denied = this.requireOwner(req, a.alias); // only the owner drains its queue
+    if (!a.project && !a.alias) return fail("bad_args", "deliver needs alias");
+    const denied = a.project ? this.requireProjectMember(req, a.project) : this.requireOwner(req, a.alias!);
     if (denied) return denied;
-    // Session-scoped: the wake must claim EVERY box this session owns, or sibling-box
-    // mail never wakes it (vb-fable's expired-TTL bug). A broadcast lands in each box,
-    // so dedupe by id before handing it back.
-    const boxes = this.sessionBoxes(a.alias);
-    const messages = this.dedupeById(boxes.flatMap((addr) => this.backend.claimForDelivery(addr, a.via ?? "hook")));
-    for (const addr of boxes) this.notify(addr);
-    return ok({ messages: this.annotateChases(messages, a.alias) });
+    const boxes = a.project ? this.projectMailboxes(a.project) : this.sessionBoxes(a.alias!);
+    const member = a.project ? this.aliasOfToken(req) : null;
+    const response = this.backend.withDeliveryTransaction(() => {
+      const page: Message[] = [];
+      const selected = new Set<string>();
+      let bytes = Buffer.byteLength(JSON.stringify(ok({ messages: [] })));
+      let oversized = false;
+      scan: for (const box of boxes) {
+        for (const message of this.backend.queued(box)) {
+          if (selected.has(message.id) || (member && !this.stillOwedBy([message], member).length)) continue;
+          const row = this.annotateChases([message], a.project ? undefined : a.alias)[0]!;
+          const size = Buffer.byteLength(JSON.stringify(row)) + (page.length ? 1 : 0);
+          if (bytes + size > MAX_FRAME_BYTES) {
+            if (page.length) break scan;
+            oversized = true;
+            continue; // A single unframeable message must not strand smaller mail behind it.
+          }
+          bytes += size;
+          page.push(row);
+          selected.add(row.id);
+        }
+      }
+      if (!page.length && oversized) return fail("bad_frame", "a queued message cannot fit in a protocol frame");
+      for (const box of boxes) {
+        for (const id of selected) this.backend.markDelivered(id, box, a.via ?? "hook");
+      }
+      return ok({ messages: page });
+    });
+    if (!a.project && response.ok) for (const box of boxes) this.notify(box);
+    return response;
   }
 
   /**

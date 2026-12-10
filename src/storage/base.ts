@@ -20,6 +20,8 @@ export interface StorageBackend {
   markConsumed(msgId: string, alias: string): void;
   /** Defer without losing: seen-and-deferred, still pending. No-op unless queued/delivered. */
   markSurfaced(msgId: string, alias: string): void;
+  queued(alias: string): Iterable<Message>;
+  withDeliveryTransaction<T>(selectAndClaim: () => T): T;
   /** Atomically take this alias's freshly-queued messages, marking them delivered. */
   claimForDelivery(alias: string, via: Delivery["via"]): Message[];
   setConsent(msgId: string, alias: string, accepted: boolean): void;

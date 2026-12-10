@@ -98,6 +98,21 @@ export class MemoryBackend implements StorageBackend {
     if (d && (d.state === "queued" || d.state === "delivered")) d.state = "surfaced";
   }
 
+  queued(alias: string): Message[] {
+    const messages: Message[] = [];
+    for (const d of this.deliveries.values()) {
+      if (d.toAlias === alias && d.state === "queued") {
+        const message = this.get(d.msgId);
+        if (message) messages.push(message);
+      }
+    }
+    return messages.sort((a, b) => a.ts - b.ts);
+  }
+
+  withDeliveryTransaction<T>(selectAndClaim: () => T): T {
+    return selectAndClaim();
+  }
+
   claimForDelivery(alias: string, via: Delivery["via"]): Message[] {
     const out: Message[] = [];
     for (const d of this.deliveries.values()) {

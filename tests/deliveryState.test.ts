@@ -10,7 +10,8 @@ import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { run } from "../src/cli.ts";
-import type { Request, Response } from "../src/protocol.ts";
+import { encodeFrame, MAX_FRAME_BYTES, type Request, type Response } from "../src/protocol.ts";
+import { request } from "../src/client.ts";
 import type { StorageBackend } from "../src/storage/base.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 import { SqliteBackend } from "../src/storage/sqliteBackend.ts";
@@ -46,6 +47,36 @@ function suite(name: string, make: () => StorageBackend): void {
       ] as const) {
         tokens.set(alias, okOf(call("register", { alias, sessionId: sid, cwd: "/w" })).token as string);
       }
+    });
+
+    test("delivery pages fit the wire and only returned rows change state", async () => {
+      const broker = startBroker({ router, socketPath: `/tmp/cipc-page-${crypto.randomUUID()}.sock` });
+      try {
+        for (const destination of ["me", "proj:/w"]) {
+          const args = destination === "me" ? { alias: "me" } : { project: "/w" };
+          const deliver = () => request(broker.socketPath, { v: 1, op: "deliver", args, token: tokens.get("me") });
+          const ids = [1, 2].map(() => okOf(call("send", {
+            from: "sender", to: destination, kind: "inform", body: "界".repeat(Math.ceil(MAX_FRAME_BYTES / 6)),
+          }, "sender")).msgId as string);
+          for (const [index, id] of ids.entries()) {
+            const response = await deliver();
+            const rows = okOf(response).messages as Row[];
+            expect(rows.map(row => row.id)).toEqual([id]);
+            expect(encodeFrame(response).byteLength).toBeLessThanOrEqual(MAX_FRAME_BYTES + 4);
+            expect(backend.deliveryStates(destination).get(ids[1]!)).toBe(index === 0 ? "queued" : "delivered");
+          }
+          expect(okOf(await deliver()).messages).toEqual([]);
+        }
+      } finally { broker.stop(); }
+    });
+
+    test("a single unframeable row stays queued while smaller mail reaches the recipient", () => {
+      const large = send("x".repeat(MAX_FRAME_BYTES));
+      const small = send("fits");
+      const deliver = () => call("deliver", { alias: "me" }, "me");
+      expect((okOf(deliver()).messages as Row[]).map(row => row.id)).toEqual([small]);
+      expect(deliver()).toMatchObject({ ok: false, error: { code: "bad_frame" } });
+      expect(backend.deliveryStates("me").get(large)).toBe("queued");
     });
 
     test("each row carries its state: queued, delivered, surfaced", () => {

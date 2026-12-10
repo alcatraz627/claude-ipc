@@ -324,6 +324,22 @@ export class SqliteBackend implements StorageBackend {
       .run(msgId, alias);
   }
 
+  *queued(alias: string): Iterable<Message> {
+    const query = this.db.prepare<MsgRow, [string]>(
+      `SELECT m.* FROM deliveries d JOIN messages m ON m.id = d.msg_id
+       WHERE d.to_alias = ? AND d.state = 'queued' ORDER BY m.ts, d.rowid`,
+    );
+    try {
+      for (const row of query.iterate(alias)) yield toMessage(row);
+    } finally {
+      query.finalize();
+    }
+  }
+
+  withDeliveryTransaction<T>(selectAndClaim: () => T): T {
+    return this.db.transaction(selectAndClaim).immediate();
+  }
+
   claimForDelivery(alias: string, via: Delivery["via"]): Message[] {
     // Claim and read in one atomic statement. SQLite serializes writers, so the
     // WHERE re-evaluates against committed state — if a second deliverer (the
