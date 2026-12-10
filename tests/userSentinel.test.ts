@@ -123,27 +123,31 @@ describe("the user sentinel — CLI refuses it in an agent's shell", () => {
 });
 
 describe("the owner view: the login password opens every mailbox", () => {
-  test("the password goes to dscl on stdin; a wrong one refuses, a right one opens the owner view and another session's mail", async () => {
-    const calls: { argv: string[]; stdin: string }[] = [];
-    const dscl = (good: string) => async (argv: string[], stdin: string) => {
-      calls.push({ argv, stdin });
-      return stdin === good ? 0 : 10;
-    };
-    expect(await checkLoginPassword("hunter2", dscl("hunter2"), "owner")).toBe(true);
-    expect(calls[0]).toEqual({ argv: ["dscl", ".", "-authonly", "owner"], stdin: "hunter2" }); // never on the command line
-    expect(await checkLoginPassword("two\nlines", dscl("two\nlines"), "owner")).toBe(false);
-    expect(calls.length).toBe(1); // refused before dscl ever ran
-    const check = (p: string) => checkLoginPassword(p, dscl("hunter2"), "owner");
-    expect(await unlockOwner("nope", check)).toBeNull();
-    expect(await unlockOwner("hunter2", check)).toEqual({ alias: "user", mode: "owner" });
+  test("login verifier uses the system dscl and sends input only on stdin", async () => {
+    let calls = 0;
+    const value = crypto.randomUUID();
+    const accepted = await checkLoginPassword(value, async (argv, stdin) => {
+      calls++;
+      expect(argv).toEqual(["/usr/bin/dscl", ".", "-authonly", "owner"]);
+      expect(stdin === value).toBe(true);
+      return 0;
+    }, "owner");
+    expect(accepted).toBe(true);
+    expect(await checkLoginPassword(value + "\n", async () => { calls++; return 0; })).toBe(false);
+    expect(calls).toBe(1);
+  });
 
+  test("an unlocked owner can peek at another session's mail", async () => {
     const backend = new MemoryBackend(1000);
     const registry = new Registry(backend, () => 1000, { idleS: 300, offlineS: 1800 });
     let n = 0;
-    const broker = startBroker({ router: new Router(backend, registry, () => 1000, () => `msg-o${++n}`, null), socketPath: `/tmp/cipc-owner-${process.pid}.sock` });
+    const fixture = crypto.randomUUID();
+    const broker = startBroker({ router: new Router(backend, registry, () => 1000, () => `msg-o${++n}`, null, () => {}, {}, false, null, 600, { checkPassword: async (p) => p === fixture }), socketPath: `/tmp/cipc-owner-${process.pid}.sock` });
     try {
       const desk = new Client(broker.socketPath, undefined, mkdtempSync(join(tmpdir(), "cipc-owner-"))); // holds only the owner token
       const agents = new Client(broker.socketPath, undefined, mkdtempSync(join(tmpdir(), "cipc-agents-")));
+      expect(await unlockOwner("invalid", desk)).toBeNull();
+      expect(await unlockOwner(fixture, desk)).toEqual({ alias: "user", mode: "owner" });
       await desk.register("user", { sessionId: "svc:user", cwd: "/", service: true });
       await agents.register("agent-a", { sessionId: "sid-a", cwd: "/w" });
       await agents.register("agent-b", { sessionId: "sid-b", cwd: "/w" });
