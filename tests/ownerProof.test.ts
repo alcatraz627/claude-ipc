@@ -475,6 +475,26 @@ describe("over a real socket", () => {
     expect(readAliasForSession("sid-old")).toBeUndefined();
   });
 
+  test("a registered successor takes an alias and its mail with separate predecessor proof", async () => {
+    await client.register("before", { sessionId: "sid-before", cwd: "/w" });
+    await client.send({ from: "sender", to: "before", kind: "inform", body: "pending handoff" });
+    setSession("sid-after");
+    expect(await cli(["register", "after"])).toBe(0);
+    expect(await cli(["register", "before", "--takeover"])).toBe(0);
+    expect(registry.get("before")?.sessionId).toBe("sid-after");
+    expect((await client.check("after")).messages.map((m: { body: string }) => m.body)).toContain("pending handoff");
+
+    await client.register("owner-approved", { sessionId: "sid-earlier", cwd: "/w" });
+    const isolated = new Client(sock, undefined, scratch);
+    const info = { sessionId: "sid-after", cwd: "/w", takeover: true };
+    isolated.useOwnerToken(registry.openOwnerSession("test", false, 120));
+    await expect(isolated.register("owner-approved", info)).rejects.toThrow("session token");
+    rmSync(join(config.tokensDir, "owner-approved"));
+    await expect(client.register("owner-approved", info)).rejects.toThrow("alias_taken");
+    client.useOwnerToken(registry.openOwnerSession("test", false, 120));
+    await expect(client.register("owner-approved", info)).resolves.toMatchObject({ replaced: true });
+  });
+
   test("a dead process, an offline row or the same process hands the name over freely", async () => {
     await client.register("dead-pid", { sessionId: "sid-a", cwd: "/w", pid: 2147483646 });
     expect((await client.register("dead-pid", { sessionId: "sid-b", cwd: "/w", pid: process.pid })).replaced).toBe(true);

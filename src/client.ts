@@ -303,10 +303,13 @@ export class Client {
     const sessionDir = join(this.tokensDir, "@sessions");
     const sessionKey = "sid-" + info.sessionId;
     const localSession = info.sessionId === invokingSession || (info.service && info.sessionId === `svc:${alias}`);
+    const targetToken = this.tokenFor(alias);
+    const siblingToken = sibling && sibling !== OWNER ? this.tokenFor(sibling) : undefined;
     const held = alias === OWNER ? undefined : (localSession ? readToken(sessionDir, sessionKey) : undefined)
-      ?? this.registeredTokens.get(info.sessionId) ?? this.tokenFor(alias)
-      ?? (sibling && sibling !== OWNER ? this.tokenFor(sibling) : undefined);
-    const res = await this.call("register", { alias, ...info }, alias, held);
+      ?? this.registeredTokens.get(info.sessionId)
+      ?? (info.takeover ? siblingToken ?? targetToken : targetToken ?? siblingToken);
+    const predecessorProof = info.takeover && alias !== OWNER ? this.ownerToken ?? targetToken : undefined;
+    const res = await this.call("register", { alias, ...info, predecessorProof }, alias, held);
     if (alias !== OWNER && typeof res?.token === "string") {
       writeToken(this.tokensDir, alias, res.token);
       if (localSession) writeToken(sessionDir, sessionKey, res.token);

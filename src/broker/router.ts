@@ -169,6 +169,7 @@ export class Router {
       tty?: string;
       service?: boolean;
       takeover?: boolean;
+      predecessorProof?: string;
     };
     if (!a.alias || !a.sessionId) return fail("bad_args", "register needs alias + sessionId");
     if (Router.RESERVED.has(a.alias)) {
@@ -219,6 +220,7 @@ export class Router {
         takeover: a.takeover === true,
       },
       req.token,
+      typeof a.predecessorProof === "string" ? a.predecessorProof : undefined,
     );
     if (!result.ok) {
       if (result.sessionTokenRequired) return fail("unauthorized", "registering this session requires its original session token");

@@ -88,10 +88,12 @@ export class Registry {
       takeover?: boolean;
     },
     presentedToken?: string,
+    predecessorProof?: string,
   ): { ok: boolean; replaced: boolean; token: string | null; previousSessionId?: string; heldLive?: boolean; sessionTokenRequired?: boolean } {
     const prev = this.entries.get(alias);
     if (prev?.token && prev.sessionId !== info.sessionId && presentedToken !== prev.token) {
-      return { ok: false, replaced: false, token: null }; // owned alias, wrong/missing token
+      const approved = info.takeover && (predecessorProof === prev.token || this.isOwnerToken(predecessorProof));
+      if (!approved) return { ok: false, replaced: false, token: null };
     }
     // Holding the token proves little: every process of this user can read the file.
     // So a different session may not walk off with a name while the session using it is
