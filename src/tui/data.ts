@@ -35,6 +35,7 @@ export interface OrphanBox {
 
 export interface FabricSnapshot {
   at: number; // epoch seconds of this pass
+  forAlias?: string; // the identity `myInbox` was read for; a snapshot for another identity is not this one's inbox
   brokerUp: boolean;
   peers: RegistryEntry[];
   myInbox: Message[]; // peeked, not consumed
@@ -71,7 +72,7 @@ export async function fetchFabric(client: Client, selfAlias: string | undefined,
   try {
     peers = ((await v.list()) as { peers: RegistryEntry[] }).peers ?? [];
   } catch {
-    return { ...EMPTY_SNAPSHOT, at };
+    return { ...EMPTY_SNAPSHOT, at, forAlias: selfAlias };
   }
 
   // Count mailboxes only for sessions that can still act on them — peeking the
@@ -109,6 +110,7 @@ export async function fetchFabric(client: Client, selfAlias: string | undefined,
 
   return {
     at,
+    forAlias: selfAlias,
     brokerUp: true,
     peers,
     myInbox: myInbox ?? [],

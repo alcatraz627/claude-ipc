@@ -36,7 +36,8 @@ export interface HomeViewProps {
   focusedPane: Pane;
   identityKnown: boolean;
   inboxUnreadable: boolean;
-  fabric: FabricState;
+  fabric: FabricState; // the roster's view of the broker
+  inboxFabric: FabricState; // the inbox's: loading while the pass on screen was read for another identity
   seen: ReadonlySet<string>;
   owedOnly: boolean;
   thread: { question: string | null; replies: number } | null;
@@ -71,7 +72,14 @@ export function HomeView(p: HomeViewProps) {
           )}
           <ScrollBox ref={p.scrollRef as never} flexGrow={1}>
             {p.rows.length === 0 && (
-              <Text dim>{rosterEmptyText({ filter: p.filter, filterInvalid: p.filterInvalid, fabric: p.fabric })}</Text>
+              <Text dim>
+                {rosterEmptyText({
+                  filter: p.filter,
+                  filterInvalid: p.filterInvalid,
+                  fabric: p.fabric,
+                  offlineHidden: p.offlineHidden,
+                })}
+              </Text>
             )}
             {p.rows.map((r, i) => (
               <Box key={r.key} onClick={() => p.onSelect(i)}>
@@ -94,7 +102,7 @@ export function HomeView(p: HomeViewProps) {
             focused={p.focusedPane === "inbox"}
             identityKnown={p.identityKnown}
             unreadable={p.inboxUnreadable}
-            fabric={p.fabric}
+            fabric={p.inboxFabric}
             seen={p.seen}
             owedOnly={p.owedOnly}
             onSelect={p.onInboxSelect}
