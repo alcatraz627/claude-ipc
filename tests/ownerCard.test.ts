@@ -21,6 +21,9 @@ import { cardSignedBytes, verifyOwnerCard } from "../src/ownerCard.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 import { SqliteBackend } from "../src/storage/sqliteBackend.ts";
 
+/** The login password the test brokers accept, in place of the real dscl check. */
+const OWNER_CHECK = { checkPassword: async (p: string) => p === "owner-pw" };
+
 const NOW = Math.floor(Date.now() / 1000);
 const dir = mkdtempSync(join(tmpdir(), "ipc-owner-card-"));
 const keys = join(dir, "keys");
@@ -222,12 +225,13 @@ describe("a card survives the trip through the broker", () => {
       const backend = make();
       const now = (): number => Math.floor(Date.now() / 1000);
       let seq = 0;
-      const router = new Router(backend as any, new Registry(backend as any, now, { idleS: 300, offlineS: 1800 }), now, () => `msg-rt${++seq}`, null, () => {}, {}, false, null);
+      const router = new Router(backend as any, new Registry(backend as any, now, { idleS: 300, offlineS: 1800 }), now, () => `msg-rt${++seq}`, null, () => {}, {}, false, null, 600, OWNER_CHECK);
       const sock = join(dir, `rt-${name}.sock`);
       const broker = startBroker({ router, socketPath: sock }) as any;
       try {
         const client = new Client(sock, undefined, join(dir, `tokens-${name}`)) as any;
         await client.register("me", { sessionId: "sid-me", cwd: "/work/alpha", pid: process.pid });
+        await client.unlockOwner("owner-pw");
         await client.register("user", { sessionId: "svc:user", cwd: "/", pid: process.pid, service: true });
         const c = card();
         await client.send({ from: "user", to: "me", kind: "request", body: bodyOf(c), contextPtr: ptr(c) });
@@ -348,7 +352,7 @@ describe("a relayed card through the broker", () => {
       const backend = make();
       const now = (): number => Math.floor(Date.now() / 1000);
       let seq = 0;
-      const router = new Router(backend as any, new Registry(backend as any, now, { idleS: 300, offlineS: 1800 }), now, () => `msg-rl${++seq}`, null, () => {}, {}, false, null);
+      const router = new Router(backend as any, new Registry(backend as any, now, { idleS: 300, offlineS: 1800 }), now, () => `msg-rl${++seq}`, null, () => {}, {}, false, null, 600, OWNER_CHECK);
       const sock = join(dir, `rl-${name}.sock`);
       const broker = startBroker({ router, socketPath: sock }) as any;
       try {
@@ -358,6 +362,7 @@ describe("a relayed card through the broker", () => {
         await reg("desk-twin", "sid-desk"); // a second name for the same session
         await reg("gcc-work", "sid-gcc");
         await reg("stranger", "sid-stranger");
+        await client.unlockOwner("owner-pw");
         await client.register("user", { sessionId: "svc:user", cwd: "/", pid: process.pid, service: true });
         const c = card({ session: "gcc-work", text: "restart the hub" });
         const src = (await client.send({ from: "user", to: "desk", kind: "request", body: bodyOf(c), contextPtr: ptr(c) })).msgId as string;
@@ -415,12 +420,13 @@ describe("forwarding a card from the command line", () => {
     const backend = new MemoryBackend();
     const now = (): number => Math.floor(Date.now() / 1000);
     let seq = 0;
-    const router = new Router(backend as any, new Registry(backend as any, now, { idleS: 300, offlineS: 1800 }), now, () => `msg-${++seq}`, null, () => {}, {}, false, null);
+    const router = new Router(backend as any, new Registry(backend as any, now, { idleS: 300, offlineS: 1800 }), now, () => `msg-${++seq}`, null, () => {}, {}, false, null, 600, OWNER_CHECK);
     sock = `/tmp/cipc-relay-${process.pid}-${Math.random().toString(36).slice(2, 10)}.sock`;
     broker = startBroker({ router, socketPath: sock });
     client = new Client(sock);
     for (const a of ["desk", "gcc-work", "stranger"]) await client.register(a, { sessionId: `sid-${a}`, cwd: "/work/alpha", pid: process.pid });
-    await client.register("user", { sessionId: "svc:user", cwd: "/", pid: process.pid, service: true });
+    await client.unlockOwner("owner-pw");
+        await client.register("user", { sessionId: "svc:user", cwd: "/", pid: process.pid, service: true });
     logs = [];
     errs = [];
     console.log = (...a: unknown[]) => void logs.push(a.map(String).join(" "));

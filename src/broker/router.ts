@@ -21,6 +21,7 @@ import {
   withinProject,
 } from "../projectAddress.ts";
 import { HUB_CONTRACT_VERSION, PROTOCOL_VERSION, type Request, type Response } from "../protocol.ts";
+import { checkLoginPassword } from "../loginCheck.ts";
 import { owesReply } from "../owed.ts";
 import { sameSignedCard } from "../ownerCard.ts";
 import type { StorageBackend } from "../storage/base.ts";
@@ -45,7 +46,13 @@ const SENDABLE: readonly Kind[] = ["inform", "query", "request"];
 export interface TrustOptions {
   tokensRequired?: boolean;
   tokenGraceUntil?: number | null;
+  /** How the broker checks the owner's login password. The real dscl check unless a test swaps it. */
+  checkPassword?: (password: string) => Promise<boolean>;
 }
+
+/** How long an owner session from the dashboard or the CLI lasts. Frontdesk's kept session has no end. */
+const OWNER_SESSION_TTL_S = 12 * 3600;
+const OWNER_LABEL = /^[a-z0-9][a-z0-9.-]{0,31}$/;
 
 /** How an act passed the identity check: proven by token, or let through by the grace window. */
 type ActorCheck = { denied: Response } | { unverified: boolean };
@@ -132,6 +139,8 @@ export class Router {
           return this.revoke(req);
         case "grants":
           return ok({ grants: this.registry.grants() });
+        case "unlock":
+          return fail("bad_op", "unlock checks a password and is answered only over the broker socket");
         default:
           return fail("bad_op", `unsupported op: ${req.op}`);
       }
@@ -167,13 +176,22 @@ export class Router {
     }
     // "user" is the human owner's sentinel: a message from it means a PERSON typed
     // it, so no session may wear it as its own name. It is claimable only as a
-    // service identity (a deliberate act, token-guarded and prune-exempt after).
-    if (a.alias === "user" && a.service !== true) {
-      return fail(
-        "bad_args",
-        `"user" is the human owner's sentinel — a session can't register it as its alias. ` +
-          `The owner claims it once, deliberately: claude-ipc register user --service`,
-      );
+    // service identity, and only by a caller holding an owner session, which the
+    // login password opens. The row itself carries no token: being first to
+    // register the name gives nothing that speaks for the owner.
+    if (a.alias === "user") {
+      if (a.service !== true) {
+        return fail(
+          "bad_args",
+          `"user" is the human owner's sentinel — a session can't register it as its alias. ` +
+            `The owner claims it once, deliberately: claude-ipc register user --service`,
+        );
+      }
+      if (!this.isOwnerToken(req)) {
+        return fail("unauthorized", `"user" is the owner's name; registering it takes an owner session, opened with the login password`);
+      }
+      this.registry.registerOwnerRow({ cwd: a.cwd ?? "", caps: a.caps });
+      return ok({ alias: "user", registered: true, replaced: false });
     }
     // An alias is interpolated raw into every rendered ⟨…⟩ frame; neutralization
     // covers brackets but not control chars — a newline would forge a whole extra
@@ -226,6 +244,7 @@ export class Router {
    * entry) is unprotected — you can't impersonate an identity nobody claimed.
    */
   private requireOwner(req: Request, alias: string): Response | null {
+    if (alias === "user") return this.isOwnerToken(req) ? null : fail("unauthorized", "only an owner session can act as user");
     const tok = this.registry.tokenOf(alias);
     if (tok && req.token !== tok) return fail("unauthorized", `not authorized to act as ${alias}`);
     return null;
@@ -239,11 +258,13 @@ export class Router {
    * is refused without its token whatever the settings: nobody speaks as the owner by default.
    */
   private checkActor(req: Request, alias: string, verb: string): ActorCheck {
+    if (alias === "user") {
+      return this.isOwnerToken(req)
+        ? { unverified: false }
+        : { denied: fail("unauthorized", `"user" is the owner's identity and needs an owner session, so nothing was ${verb}.`) };
+    }
     const tok = this.registry.tokenOf(alias);
     if (tok) return req.token === tok ? { unverified: false } : { denied: fail("unauthorized", `not authorized to act as ${alias}`) };
-    if (alias === "user") {
-      return { denied: fail("unauthorized", `"user" is the owner's identity and needs the owner token, so nothing was ${verb}.`) };
-    }
     if (!this.trust.tokensRequired) return { unverified: false };
     const grace = this.trust.tokenGraceUntil;
     if (grace != null && this.now() < grace) return { unverified: true };
@@ -255,10 +276,37 @@ export class Router {
     };
   }
 
-  /** Does the request carry the owner's own token, the `user` row's? */
+  /** Does the request carry an owner session's token, one the login password opened? */
   private isOwnerToken(req: Request): boolean {
-    const tok = this.registry.tokenOf("user");
-    return Boolean(tok && req.token === tok);
+    return this.registry.isOwnerToken(req.token);
+  }
+
+  /**
+   * Open an owner session when the macOS login password checks out.
+   *
+   * The broker runs the check itself, so no client decides for itself that it is the owner.
+   * `keep` is for frontdesk's one-time setup: that session has no end and replaces the
+   * previous one under its label. Every other session ends after twelve hours, or sooner if
+   * the caller asks (the CLI asks for two minutes). The password
+   * is never stored or logged, and the token goes back only in this reply.
+   */
+  async unlockOwner(req: Request): Promise<Response> {
+    const a = req.args as { password?: unknown; label?: unknown; keep?: unknown; ttlS?: unknown };
+    const label = typeof a.label === "string" && a.label ? a.label : "owner";
+    if (!OWNER_LABEL.test(label)) return fail("bad_args", "the label is lowercase letters, digits, dots and dashes");
+    if (typeof a.password !== "string" || !a.password) return fail("bad_args", "unlock needs the login password");
+    const check = this.trust.checkPassword ?? ((p: string) => checkLoginPassword(p));
+    let good = false;
+    try {
+      good = await check(a.password);
+    } catch {
+      good = false;
+    }
+    if (!good) return fail("unauthorized", "that is not the login password");
+    const keep = a.keep === true;
+    const ttl = typeof a.ttlS === "number" && a.ttlS > 0 ? Math.min(a.ttlS, OWNER_SESSION_TTL_S) : OWNER_SESSION_TTL_S;
+    const token = this.registry.openOwnerSession(label, keep, ttl);
+    return ok({ token, label, kept: keep });
   }
 
   /** Refuse anyone but the holder of the owner's own token. */
@@ -730,6 +778,7 @@ export class Router {
   /** Which session is talking, per the capability token it presented. */
   private aliasOfToken(req: Request): string | null {
     if (!req.token) return null;
+    if (this.isOwnerToken(req)) return "user";
     for (const e of this.registry.list()) if (this.registry.tokenOf(e.alias) === req.token) return e.alias;
     return null;
   }

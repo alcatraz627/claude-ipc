@@ -19,6 +19,10 @@ import { SqliteBackend } from "./storage/sqliteBackend.ts";
  * file is what proves ownership: the broker issues the token at register time
  * and checks it on every op that acts as the alias. 0600 so another UNIX user
  * can't read it (the local same-user trust boundary is intentional).
+ *
+ * The owner's `user` name is the exception. Its token comes only from the login
+ * password (`unlockOwner`), lives in the memory of the client that asked, and is
+ * never written to or read from this folder, which every agent can read.
  */
 const tokenFile = (dir: string, alias: string): string => join(dir, encodeURIComponent(alias));
 
@@ -146,7 +150,13 @@ export interface SendArgs {
   expectReply?: boolean; // an inform the sender wants answered: the recipient owes a reply, like for a query
 }
 
+/** The owner's name. Its token is never kept in the tokens folder. */
+const OWNER = "user";
+
 export class Client {
+  // An owner session's token, held only in this object's memory (see unlockOwner).
+  private ownerToken: string | undefined;
+
   /**
    * @param fallback if set, broker-unreachable sends/checks persist and read
    *   straight from the SQLite DB instead of throwing (degraded mode).
@@ -157,12 +167,44 @@ export class Client {
     private tokensDir: string = config.tokensDir,
   ) {}
 
+  /** The token this client presents when acting as `alias`: the owner session's for `user`, else the alias's file. */
+  private tokenFor(alias: string): string | undefined {
+    return alias === OWNER ? this.ownerToken : readToken(this.tokensDir, alias);
+  }
+
+  /**
+   * Open an owner session: the broker checks the macOS login password and hands back a token.
+   *
+   * The token is kept in this client's memory and returned so a service that must keep it
+   * (frontdesk, once at setup, with `keep`) can store it in its own place. It is never
+   * written to the shared tokens folder. A wrong password throws `unauthorized`.
+   */
+  async unlockOwner(password: string, opts: { label?: string; keep?: boolean; ttlS?: number } = {}): Promise<string> {
+    const args = { password, label: opts.label, keep: opts.keep === true, ...(opts.ttlS ? { ttlS: opts.ttlS } : {}) };
+    const res = await request(this.socketPath, { v: PROTOCOL_VERSION, op: "unlock", args }, 15_000);
+    if (!res.ok) throw new BrokerError(res.error.code, res.error.message, res.error.data);
+    const token = (res.result as { token?: unknown }).token;
+    if (typeof token !== "string") throw new BrokerError("internal", "the broker opened no owner session");
+    this.ownerToken = token;
+    return token;
+  }
+
+  /** Act as the owner with a token frontdesk kept from its one-time unlock. Held in memory only. */
+  useOwnerToken(token: string): void {
+    this.ownerToken = token;
+  }
+
+  /** Does this client hold an owner session? */
+  get isOwner(): boolean {
+    return this.ownerToken !== undefined;
+  }
+
   // Results are intentionally loosely typed at this boundary; callers assert shape.
   // `actingAlias` names the identity this op acts as; its capability token (if we
   // hold one) is attached so the broker can authorize ownership-bearing ops.
   private async call(op: Op, args: Record<string, unknown>, actingAlias?: string): Promise<any> {
     let res: Response;
-    const token = actingAlias ? readToken(this.tokensDir, actingAlias) : undefined;
+    const token = actingAlias ? this.tokenFor(actingAlias) : undefined;
     try {
       res = await request(this.socketPath, { v: PROTOCOL_VERSION, op, args, token });
     } catch (e) {
@@ -186,7 +228,7 @@ export class Client {
   private degraded(op: Op, args: Record<string, any>): unknown {
     if (config.strict) {
       const actingAlias = op === "send" ? args.from : args.alias;
-      if (actingAlias && !readToken(this.tokensDir, actingAlias)) {
+      if (actingAlias && !this.tokenFor(actingAlias)) {
         throw new Error(`unauthorized: no token for "${actingAlias}" (broker down, strict mode)`);
       }
     }
@@ -232,7 +274,7 @@ export class Client {
     // Present any token we already hold (proves a reconnect) and persist the one
     // the broker returns, so later ops from this and sibling processes authorize.
     const res = await this.call("register", { alias, ...info }, alias);
-    if (res && typeof res === "object" && typeof res.token === "string") writeToken(this.tokensDir, alias, res.token);
+    if (alias !== OWNER && res && typeof res === "object" && typeof res.token === "string") writeToken(this.tokensDir, alias, res.token);
     // The session this name came from must stop polling its mailbox. Its hooks read the
     // binding on every turn, and the shared token file would let them keep taking the mail.
     if (res?.replaced && typeof res.previousSessionId === "string") clearAliasForSession(res.previousSessionId);
@@ -242,7 +284,7 @@ export class Client {
   async release(alias: string): Promise<any> {
     const res = await this.call("release", { alias }, alias);
     clearAliasEverywhere(alias);
-    if (res?.removed) rmSync(tokenFile(this.tokensDir, alias), { force: true });
+    if (res?.removed && alias !== OWNER) rmSync(tokenFile(this.tokensDir, alias), { force: true });
     return res;
   }
   heartbeat(alias: string): Promise<any> {
@@ -257,9 +299,9 @@ export class Client {
   check(alias: string, consume = false): Promise<any> {
     return this.call("check", { alias, consume }, alias);
   }
-  /** Look into any session's mailbox with the owner's token. A peek: nothing is consumed. */
+  /** Look into any session's mailbox with the owner session's token. A peek: nothing is consumed. */
   peekAsOwner(alias: string): Promise<any> {
-    return this.call("check", { alias, consume: false }, "user");
+    return this.call("check", { alias, consume: false }, OWNER);
   }
   deliver(alias: string, via: "hook" | "resume" | "channel"): Promise<any> {
     return this.call("deliver", { alias, via }, alias);
@@ -307,12 +349,12 @@ export class Client {
   asksAll(): Promise<any> {
     return this.call("asks", {});
   }
-  // Grants change only with the owner token, which is the `user` name's token file.
+  // Grants change only with an owner session's token (see unlockOwner).
   grant(alias: string, project: string): Promise<any> {
-    return this.call("grant", { alias, role: "coordinator", project }, "user");
+    return this.call("grant", { alias, role: "coordinator", project }, OWNER);
   }
   revoke(alias: string, project?: string): Promise<any> {
-    return this.call("revoke", { alias, role: "coordinator", ...(project ? { project } : {}) }, "user");
+    return this.call("revoke", { alias, role: "coordinator", ...(project ? { project } : {}) }, OWNER);
   }
   grants(): Promise<any> {
     return this.call("grants", {});

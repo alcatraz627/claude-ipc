@@ -173,6 +173,19 @@ export interface Grant {
   grantedAt: number;
 }
 
+/**
+ * An owner session the broker opened after the macOS login password checked out.
+ *
+ * Only the token's hash is kept. A kept token (frontdesk's) has no end and replaces any earlier
+ * one under its label; a session token (the dashboard's, the CLI's) ends at `expiresAt`.
+ */
+export interface OwnerSession {
+  label: string;
+  tokenSha256: string;
+  createdAt: number;
+  expiresAt: number | null;
+}
+
 /** A compact human duration for a span of seconds: "45s", "12m", "3h", "2d". */
 export function humanDuration(seconds: number): string {
   const s = Math.max(0, seconds);

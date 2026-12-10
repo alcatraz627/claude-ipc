@@ -4,7 +4,7 @@
  * mutable state lives in the delivery and awaiting records.
  */
 
-import type { Awaiting, Delivery, Grant, Message, RegistryEntry } from "../models.ts";
+import type { Awaiting, Delivery, Grant, Message, OwnerSession, RegistryEntry } from "../models.ts";
 
 export interface StorageBackend {
   // messages — immutable facts
@@ -76,6 +76,10 @@ export interface StorageBackend {
   // The owner's grants, kept apart from the roster so pruning or releasing a row never drops one.
   saveGrants(grants: Grant[]): void;
   loadGrants(): Grant[];
+
+  // The owner sessions opened with the login password, by token hash, so frontdesk's survives a restart.
+  saveOwnerSessions(sessions: OwnerSession[]): void;
+  loadOwnerSessions(): OwnerSession[];
 
   // audit
   history(q: { peer?: string; since?: number; conversationId?: string }): Message[];

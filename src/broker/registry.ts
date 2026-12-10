@@ -8,10 +8,11 @@
  * so re-binding an alias to a new session does not strand its pending messages.
  */
 
+import { createHash, randomBytes } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.ts";
-import type { Grant, RegistryEntry } from "../models.ts";
+import type { Grant, OwnerSession, RegistryEntry } from "../models.ts";
 import { withinProject } from "../projectAddress.ts";
 import type { StorageBackend } from "../storage/base.ts";
 
@@ -25,6 +26,9 @@ export class Registry {
   // Kept apart from the entries on purpose: a row can be pruned, released or re-registered
   // under a new token, and the owner's grant to that name must outlive all three.
   private grantList: Grant[] = [];
+  // The owner's sessions, opened only by the login password. Never tied to the `user` row,
+  // so registering that name hands out nothing that speaks for the owner.
+  private ownerSessions: OwnerSession[] = [];
 
   constructor(
     private backend: StorageBackend,
@@ -32,6 +36,7 @@ export class Registry {
     private liveness: Liveness,
   ) {
     this.grantList = backend.loadGrants();
+    this.ownerSessions = backend.loadOwnerSessions();
     // Warm-start from the snapshot and let each peer's status fall out of when we
     // last heard from it. Booting everyone as "offline" looks cautious and is the
     // opposite: only a *turn* clears that flag, so every session sitting idle at
@@ -117,6 +122,53 @@ export class Registry {
     this.touchSiblings(info.sessionId, alias); // registering IS a liveness signal for the whole session
     this.snapshot();
     return { ok: true, replaced, token, ...(replaced && prev ? { previousSessionId: prev.sessionId } : {}) };
+  }
+
+  /**
+   * Bind the owner's `user` row: a service row with no token of its own.
+   *
+   * The caller has already shown an owner session token. The row only gives the owner a
+   * mailbox and a place on the roster; speaking as `user` always takes an owner session.
+   */
+  registerOwnerRow(info: { cwd: string; caps?: string[] }): void {
+    const prev = this.entries.get("user");
+    this.entries.set("user", {
+      alias: "user",
+      sessionId: prev?.sessionId ?? "svc:user",
+      cwd: info.cwd,
+      caps: info.caps ?? [],
+      pid: null,
+      tty: prev?.tty ?? null,
+      lastSeen: this.now(),
+      status: "live",
+      service: true,
+      token: null,
+    });
+    this.snapshot();
+  }
+
+  /**
+   * Open an owner session and return its token. Only the hash is stored.
+   *
+   * A kept session has no end and replaces any earlier one under the same label: that is
+   * frontdesk's, set up once. Any other session ends after `ttlS` seconds.
+   */
+  openOwnerSession(label: string, keep: boolean, ttlS: number): string {
+    const now = this.now();
+    const token = `own-${randomBytes(32).toString("base64url")}`;
+    const name = keep ? label : `${label}-${randomBytes(4).toString("hex")}`;
+    const live = this.ownerSessions.filter((o) => o.label !== name && (o.expiresAt === null || o.expiresAt > now));
+    this.ownerSessions = [...live, { label: name, tokenSha256: sha256(token), createdAt: now, expiresAt: keep ? null : now + ttlS }];
+    this.backend.saveOwnerSessions(this.ownerSessions);
+    return token;
+  }
+
+  /** Is this an open owner session's token? */
+  isOwnerToken(token: string | undefined): boolean {
+    if (!token) return false;
+    const h = sha256(token);
+    const now = this.now();
+    return this.ownerSessions.some((o) => o.tokenSha256 === h && (o.expiresAt === null || o.expiresAt > now));
   }
 
   /** The capability token registered for an alias, or null if unknown/legacy. */
@@ -347,3 +399,5 @@ export class Registry {
     this.backend.saveRegistry([...this.entries.values()]);
   }
 }
+
+const sha256 = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");

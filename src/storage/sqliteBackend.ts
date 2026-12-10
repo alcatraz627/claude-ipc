@@ -14,6 +14,7 @@ import type {
   Grant,
   Kind,
   Message,
+  OwnerSession,
   RegistryEntry,
   Status,
 } from "../models.ts";
@@ -63,6 +64,10 @@ CREATE TABLE IF NOT EXISTS supersessions (
 CREATE TABLE IF NOT EXISTS grants (
   alias TEXT, role TEXT, project TEXT, granted_at REAL,
   PRIMARY KEY (alias, role, project));
+
+-- Owner sessions opened with the login password. Only a hash of each token is kept.
+CREATE TABLE IF NOT EXISTS owner_sessions (
+  label TEXT PRIMARY KEY, token_sha256 TEXT NOT NULL, created_at REAL, expires_at REAL);
 `;
 
 interface MsgRow {
@@ -525,6 +530,25 @@ export class SqliteBackend implements StorageBackend {
       granted_at: number;
     }[];
     return rows.map((r) => ({ alias: r.alias, role: r.role as Grant["role"], project: r.project, grantedAt: r.granted_at }));
+  }
+
+  saveOwnerSessions(sessions: OwnerSession[]): void {
+    const tx = this.db.transaction((rows: OwnerSession[]) => {
+      this.db.run("DELETE FROM owner_sessions");
+      const stmt = this.db.query("INSERT INTO owner_sessions (label, token_sha256, created_at, expires_at) VALUES (?,?,?,?)");
+      for (const o of rows) stmt.run(o.label, o.tokenSha256, o.createdAt, o.expiresAt);
+    });
+    tx(sessions);
+  }
+
+  loadOwnerSessions(): OwnerSession[] {
+    const rows = this.db.query("SELECT * FROM owner_sessions ORDER BY created_at, label").all() as {
+      label: string;
+      token_sha256: string;
+      created_at: number;
+      expires_at: number | null;
+    }[];
+    return rows.map((r) => ({ label: r.label, tokenSha256: r.token_sha256, createdAt: r.created_at, expiresAt: r.expires_at }));
   }
 
   history(q: { peer?: string; since?: number; conversationId?: string }): Message[] {

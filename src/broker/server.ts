@@ -11,7 +11,7 @@
 import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { config } from "../config.ts";
-import { encodeFrame, FrameDecoder, type Request } from "../protocol.ts";
+import { encodeFrame, FrameDecoder, type Request, type Response } from "../protocol.ts";
 import type { StorageBackend } from "../storage/base.ts";
 import { brokerLog } from "./log.ts";
 import { Registry } from "./registry.ts";
@@ -31,7 +31,13 @@ interface ConnData {
   // yet. A socket write only accepts up to the kernel high-water mark (~8 KB);
   // anything past that must wait for the `drain` event, or it's silently lost.
   outbox: Uint8Array[];
+  // Answers go back in request order. A password check is the one slow request, so later
+  // frames on the same connection wait behind it instead of overtaking it.
+  chain: Promise<void>;
 }
+
+/** What the socket serves: every request through `handle`, and the password check through `unlockOwner`. */
+export type Served = Pick<Router, "handle"> & Partial<Pick<Router, "unlockOwner">>;
 
 /** A minimal view of the bits of a Bun socket the write pump touches. */
 type Writable = { write(data: Uint8Array): number; data: ConnData };
@@ -63,7 +69,7 @@ function pump(socket: Writable): void {
 }
 
 export function startBroker(opts: {
-  router: Pick<Router, "handle">;
+  router: Served;
   socketPath: string;
   // Called for every refused request — the broker-side record that a drop happened.
   // Without it a refusal exists only in the caller's terminal, which is how a
@@ -79,14 +85,27 @@ export function startBroker(opts: {
     unix: opts.socketPath,
     socket: {
       open(socket) {
-        socket.data = { dec: new FrameDecoder(), outbox: [] };
+        socket.data = { dec: new FrameDecoder(), outbox: [], chain: Promise.resolve() };
       },
       data(socket, data) {
+        const answer = (frame: Request, res: Response): void => {
+          if (!res.ok) opts.onRefusal?.(frame, res.error.code);
+          socket.data.outbox.push(encodeFrame(res));
+          pump(socket);
+        };
         try {
-          for (const frame of socket.data.dec.push(new Uint8Array(data))) {
-            const res = opts.router.handle(frame as Request);
-            if (!res.ok) opts.onRefusal?.(frame as Request, res.error.code);
-            socket.data.outbox.push(encodeFrame(res));
+          for (const raw of socket.data.dec.push(new Uint8Array(data))) {
+            const frame = raw as Request;
+            const unlock = frame?.op === "unlock" ? opts.router.unlockOwner : undefined;
+            socket.data.chain = socket.data.chain.then(async () => {
+              let res: Response;
+              try {
+                res = unlock ? await unlock.call(opts.router, frame) : opts.router.handle(frame);
+              } catch (e) {
+                res = { ok: false, error: { code: "internal", message: e instanceof Error ? e.message : String(e) } };
+              }
+              answer(frame, res);
+            });
           }
         } catch {
           // A malformed or oversized frame throws out of the decoder and desyncs
@@ -161,7 +180,7 @@ export const newMessageId = (): string => `msg-${crypto.randomUUID().replace(/-/
  * own last-run time, or every request would re-heal.
  */
 export function selfHealingSweeps(
-  router: Pick<Router, "handle">,
+  router: Served,
   deps: {
     now: () => number;
     staleAfterS: number;
@@ -169,8 +188,9 @@ export function selfHealingSweeps(
     sweep: () => void;
     onHeal?: (deadS: number) => void;
   },
-): Pick<Router, "handle"> {
+): Served {
   return {
+    unlockOwner: router.unlockOwner?.bind(router),
     handle: (req) => {
       const silentS = deps.now() - deps.lastSweepAt();
       if (silentS > deps.staleAfterS) {

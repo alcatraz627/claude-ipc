@@ -9,8 +9,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readAliasForSession } from "../aliasStore.ts";
+import { BrokerError, type Client } from "../client.ts";
 import { config } from "../config.ts";
-import { checkLoginPassword } from "../loginCheck.ts";
 import type { RegistryEntry } from "../models.ts";
 import { sanitizeInline } from "./model.ts";
 
@@ -23,11 +23,20 @@ export interface Identity {
 }
 
 /**
- * The owner's identity, once the macOS login password checks out; null when it does not.
- * The password is passed through to the check and kept nowhere.
+ * The owner's identity, once the broker accepts the macOS login password; null when it does not.
+ *
+ * The broker runs the check and opens an owner session whose token stays in this client's
+ * memory. The password is passed through and kept nowhere. A broker that cannot be reached
+ * throws, so the caller can tell that apart from a wrong password.
  */
-export async function unlockOwner(password: string, check: (p: string) => Promise<boolean> = checkLoginPassword): Promise<Identity | null> {
-  return (await check(password)) ? { alias: USER_SENTINEL, mode: "owner" } : null;
+export async function unlockOwner(password: string, client: Pick<Client, "unlockOwner">): Promise<Identity | null> {
+  try {
+    await client.unlockOwner(password, { label: "tui" });
+    return { alias: USER_SENTINEL, mode: "owner" };
+  } catch (e) {
+    if (e instanceof BrokerError && (e.code === "unauthorized" || e.code === "bad_args")) return null;
+    throw e;
+  }
 }
 
 /** One pickable identity, carrying enough session context to tell lookalikes apart. */
@@ -51,17 +60,30 @@ export function sessionIdentity(): Identity | null {
 export const USER_SENTINEL = "user";
 
 /**
- * Aliases the dashboard could act as: registered peers whose capability token is
- * readable in the shared per-user tokens dir. Hygiene: the dead-alias graveyard
- * is cut unless asked for (or unless it is ALL there is — an empty picker is a
- * dead end); the `user` sentinel outranks everything, then live before idle.
+ * Identities the dashboard could act as.
+ *
+ * The owner's `user` row comes first, always, whatever its token or status, and even when
+ * the roster has no such row: picking it asks for the login password, so it needs no token
+ * file. After it, registered peers whose capability token is readable in the shared tokens
+ * dir. Hygiene: the dead-alias graveyard is cut unless asked for (or unless it is ALL there
+ * is — an empty picker is a dead end); live before idle.
  */
 export function actingCandidates(peers: RegistryEntry[], includeOffline = false): ActingCandidate[] {
   const rank: Record<string, number> = { live: 0, idle: 1, offline: 2 };
-  const held = peers.filter((p) => existsSync(join(config.tokensDir, encodeURIComponent(p.alias))));
+  const ownerRow = peers.find((p) => p.alias === USER_SENTINEL);
+  const owner: ActingCandidate = {
+    alias: USER_SENTINEL,
+    sessionId: sanitizeInline(ownerRow?.sessionId ?? "svc:user"),
+    status: ownerRow?.status ?? "offline",
+    cwd: sanitizeInline(ownerRow?.cwd ?? ""),
+    siblings: [],
+    service: true,
+    sinceSeenS: ownerRow?.sinceSeenS,
+  };
+  const held = peers.filter((p) => p.alias !== USER_SENTINEL && existsSync(join(config.tokensDir, encodeURIComponent(p.alias))));
   const alive = held.filter((p) => p.status !== "offline");
   const pool = includeOffline || alive.length === 0 ? held : alive;
-  return pool
+  const others = pool
     .map((p) => ({
       // registrant-supplied strings render raw in the picker rows (review #8)
       alias: sanitizeInline(p.alias),
@@ -74,10 +96,10 @@ export function actingCandidates(peers: RegistryEntry[], includeOffline = false)
     }))
     .sort(
       (a, b) =>
-        Number(b.alias === USER_SENTINEL) - Number(a.alias === USER_SENTINEL) ||
         (rank[a.status] ?? 3) - (rank[b.status] ?? 3) ||
         (a.sinceSeenS ?? Infinity) - (b.sinceSeenS ?? Infinity) ||
         a.alias.localeCompare(b.alias),
     );
+  return [owner, ...others];
 }
 

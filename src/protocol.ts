@@ -38,7 +38,8 @@ export type Op =
   | "asks"
   | "grant"
   | "revoke"
-  | "grants";
+  | "grants"
+  | "unlock";
 
 export interface Request {
   v: number;

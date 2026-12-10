@@ -96,6 +96,37 @@ export function inAgentShell(): boolean {
   return Boolean(process.env.CLAUDE_CODE_SESSION_ID || process.env.CLAUDECODE);
 }
 
+/**
+ * Ask for the macOS login password at the terminal, without echoing it. Null when there is
+ * no terminal to ask on, or the owner pressed Ctrl-C. The answer goes straight to the broker.
+ */
+async function askLoginPassword(): Promise<string | null> {
+  const stdin = process.stdin;
+  if (!stdin.isTTY || !process.stderr.isTTY) return null;
+  process.stderr.write("macOS login password, to act as user: ");
+  stdin.setRawMode(true);
+  stdin.resume();
+  return await new Promise((resolve) => {
+    let typed = "";
+    const done = (v: string | null): void => {
+      stdin.off("data", onData);
+      stdin.setRawMode(false);
+      stdin.pause();
+      process.stderr.write("\n");
+      resolve(v);
+    };
+    const onData = (d: Buffer): void => {
+      for (const ch of d.toString("utf8")) {
+        if (ch === "\r" || ch === "\n") return done(typed);
+        if (ch === "\u0003" || ch === "\u0004") return done(null);
+        if (ch === "\u007f" || ch === "\b") typed = typed.slice(0, -1);
+        else typed += ch;
+      }
+    };
+    stdin.on("data", onData);
+  });
+}
+
 type FlagValue = string | boolean;
 
 /** One mailbox row as the `owed` verb reads it. */
@@ -425,7 +456,7 @@ export function withinOneEdit(a: string, b: string): boolean {
   return true;
 }
 
-export async function run(argv: string[], opts: { socketPath?: string } = {}): Promise<number> {
+export async function run(argv: string[], opts: { socketPath?: string; askPassword?: () => Promise<string | null> } = {}): Promise<number> {
   const { cmd, positional, flags } = parse(argv);
   const client = new Client(opts.socketPath ?? config.socketPath);
   // Small output goes through console.log (test-capturable, human-normal). A
@@ -469,6 +500,21 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         `Act as yourself; to carry the owner's words, send with --for-owner or --quote "<their words>".`,
     );
     return 2;
+  }
+  // The owner's own shell still proves it is the owner: the broker checks the login password
+  // and opens a short owner session held only in this process. Nothing is read from disk.
+  if (actingAs === USER_SENTINEL) {
+    const password = await (opts.askPassword ?? askLoginPassword)();
+    if (!password) {
+      console.error(`"${USER_SENTINEL}" is the owner, and acting as the owner takes the macOS login password, typed at a terminal. Nothing was done.`);
+      return 2;
+    }
+    try {
+      await client.unlockOwner(password, { label: "cli", ttlS: 120 });
+    } catch (e) {
+      console.error(e instanceof BrokerError && e.code === "unauthorized" ? "That is not the login password. Nothing was done." : `could not open an owner session: ${String(e)}`);
+      return 2;
+    }
   }
 
   try {

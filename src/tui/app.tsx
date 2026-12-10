@@ -510,14 +510,20 @@ function App({ client }: { client: Client }) {
   /** Check the typed password, then open the owner's view or say it was wrong. The typed text is dropped either way. */
   async function submitPassword(value: string): Promise<void> {
     setModal({ t: "password", value: "", checking: true });
-    const owner = await unlockOwner(value);
+    let owner: Identity | null = null;
+    let failed = false;
+    try {
+      owner = await unlockOwner(value, client);
+    } catch {
+      failed = true;
+    }
     setModal(null);
     setIdentitySettled(true);
     if (owner) {
       setIdentity(owner);
       setToast({ text: "owner view · every mailbox", kind: "ok" });
     } else {
-      setToast({ text: "wrong password · read-only", kind: "err" });
+      setToast({ text: failed ? "broker unreachable · read-only" : "wrong password · read-only", kind: "err" });
     }
   }
 

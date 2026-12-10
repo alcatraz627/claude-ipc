@@ -77,13 +77,16 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     errs = [];
     const backend = new MemoryBackend();
     const registry = new Registry(backend, () => 1000, { idleS: 300, offlineS: 1800 });
-    const real = new Router(backend, registry, () => 1000, () => `msg-${++idn}`, 60);
+    const real = new Router(backend, registry, () => 1000, () => `msg-${++idn}`, 60, () => {}, {}, false, null, 600, {
+      checkPassword: async (p) => p === "owner-pw",
+    });
     // the spy IS the point: capture every request the CLI's argv layer produces
     const spy = {
       handle: (req: Request) => {
         seen.push(req);
         return real.handle(req);
       },
+      unlockOwner: (req: Request) => real.unlockOwner(req),
     } as unknown as Router;
     sock = tmpSock();
     broker = startBroker({ router: spy, socketPath: sock });
@@ -106,7 +109,7 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     rmSync(scratch, { recursive: true, force: true });
   });
 
-  const cli = (args: string[]) => run(args, { socketPath: sock });
+  const cli = (args: string[]) => run(args, { socketPath: sock, askPassword: async () => "owner-pw" });
   const captured = (op: string) => seen.filter((r) => r.op === op).map((r) => r.args as Record<string, unknown>);
 
   test("send: to/from/kind/ttl/reply-by reach the broker; no-reply-expected nulls the deadline", async () => {
@@ -265,6 +268,7 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     const unsigned: OwnerCard = { id: "fw1", verb: "task", project: null, session: "peer", text: "do the thing", created: now, expires: now + 3600, nonce: "n", sig: null };
     const card: OwnerCard = { ...unsigned, sig: { key_id: "day", alg: "ES256", value: createSign("SHA256").update(cardSignedBytes(unsigned), "utf8").sign(pair.privateKey).toString("base64") } };
     const c = new Client(sock, undefined, join(scratch, "tokens"));
+    await c.unlockOwner("owner-pw");
     await c.register("user", { sessionId: "svc:user", cwd: "/", service: true });
     const sent = (await c.send({ from: "user", to: "me", kind: "request", body: "Owner card fw1 (task)\n\ndo the thing", contextPtr: { sessionId: "svc:user", transcriptPath: "", cwd: "/", card } })) as { msgId: string };
     seen = [];

@@ -30,7 +30,9 @@ describe("CLI verbs: show / owed / feedback", () => {
     idn = 0;
     backend = new MemoryBackend();
     const registry = new Registry(backend, () => 1000, { idleS: 300, offlineS: 1800 });
-    const router = new Router(backend, registry, () => 1000, () => `msg-${++idn}`, null);
+    const router = new Router(backend, registry, () => 1000, () => `msg-${++idn}`, null, () => {}, {}, false, null, 600, {
+      checkPassword: async (p) => p === "owner-pw",
+    });
     sock = tmpSock();
     broker = startBroker({ router, socketPath: sock });
     lines = [];
@@ -134,19 +136,19 @@ describe("CLI verbs: show / owed / feedback", () => {
   });
 
   test("grant, grants and revoke run from the owner's shell and are refused in an agent's", async () => {
-    const c = new Client(sock);
-    await c.register("user", { sessionId: "svc:user", cwd: "/", service: true }); // the owner token lands in the CLI's token store
+    const owner = { socketPath: sock, askPassword: async () => "owner-pw" };
     const saved = { id: process.env.CLAUDE_CODE_SESSION_ID, cc: process.env.CLAUDECODE };
     try {
       process.env.CLAUDECODE = "1";
-      expect(await run(["grant", "coordinator", "cv-coord", "--project", "/p"], { socketPath: sock })).toBe(2);
+      expect(await run(["grant", "coordinator", "cv-coord", "--project", "/p"], owner)).toBe(2);
       delete process.env.CLAUDECODE;
       delete process.env.CLAUDE_CODE_SESSION_ID;
-      expect(await run(["grant", "coordinator", "cv-coord", "--project", "/p"], { socketPath: sock })).toBe(0);
+      expect(await run(["grant", "coordinator", "cv-coord", "--project", "/p"], { socketPath: sock, askPassword: async () => "wrong" })).toBe(2);
+      expect(await run(["grant", "coordinator", "cv-coord", "--project", "/p"], owner)).toBe(0);
       lines = [];
       expect(await run(["grants"], { socketPath: sock })).toBe(0);
       expect(lines.join("\n")).toContain("cv-coord: coordinator for /p");
-      expect(await run(["revoke", "coordinator", "cv-coord"], { socketPath: sock })).toBe(0);
+      expect(await run(["revoke", "coordinator", "cv-coord"], owner)).toBe(0);
       lines = [];
       expect(await run(["grants", "--json"], { socketPath: sock })).toBe(0);
       expect(JSON.parse(lines.join("\n")).grants).toEqual([]);
