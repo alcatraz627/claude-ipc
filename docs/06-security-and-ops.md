@@ -7,7 +7,7 @@ properties (durability, retention, shutdown, deploy). It supersedes scattered
 
 ## Identity — capability tokens
 
-Every alias is owned via a **capability token**, minted by the broker at register
+An agent or tool owns its alias via a **capability token**, minted by the broker at register
 time and held by the owner in a `0600` file under `~/.claude-ipc/tokens/<alias>`.
 The broker checks it on every op that *acts as* an alias — `send`, `check`,
 `deliver`, `accept`, `decline`, `reply`, `await`, `cancel`, `count`, `heartbeat`,
@@ -22,7 +22,13 @@ later: send{from:backend} ── attaches T from file ──────┤
                               broker: T == registry.tokenOf(backend) ?  yes → act   no → unauthorized
 ```
 
-Properties:
+The human owner chooses `user` in the dashboard or enters the macOS login password
+at the terminal. The broker checks it and returns an owner session to that client.
+The dashboard holds its session in memory for up to twelve hours. The CLI asks for
+two minutes. Frontdesk uses a kept session in its own store. The broker persists
+only session hashes. The reserved mailbox has no capability file.
+
+Properties of agent and tool tokens:
 - **Persisted** in the registry snapshot, so tokens survive a broker restart.
 - **Never leaked** — stripped from `list()`/`get()`; returned only in the
   `register` response to the owner.

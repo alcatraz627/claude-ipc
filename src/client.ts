@@ -242,6 +242,17 @@ export class Client {
           throw new Error(`empty_send: a message needs a body — nothing was sent (broker down, degraded mode)`);
         }
         const id = `msg-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`; // 64 bits — see server.mkId
+        const ptr = withoutRole(args.contextPtr);
+        if (ptr) delete ptr.cardParent;
+        const card = ptr?.card ?? ptr?.relayedCard?.card;
+        if (card?.sig && (card.verb === "answer" || card.verb === "followup")) {
+          throw new Error("A signed reply needs the broker to bind its parent conversation");
+        }
+        const sender = db.loadRegistry().find((row) => row.alias === args.from);
+        const authenticated = !!sender?.token && sender.token === this.tokenFor(args.from);
+        if (ptr?.ownerQuote && (!authenticated || sender?.sessionId !== ptr.ownerQuote.sessionId)) {
+          throw new Error("Cannot bind the owner quote to the registered sender while the broker is down");
+        }
         db.append(
           makeMessage({
             id,
@@ -252,7 +263,7 @@ export class Client {
             body: args.body ?? "",
             conversationId: args.conversationId ?? null,
             ttlS: args.ttlS ?? null,
-            contextPtr: withoutRole(args.contextPtr), // an owner quote must survive a broker outage too
+            contextPtr: authenticated ? ptr : { cwd: "", sessionId: "", transcriptPath: "", ...ptr, unverifiedIdentity: true },
           }),
         );
         if (args.to !== "*") db.enqueue(id, args.to);

@@ -489,6 +489,9 @@ describe("over a real socket", () => {
     const dbPath = join(scratch, "fallback.sqlite");
     const down = new Client(`${sock}.nope`, { dbPath }); // holds the sender's token, as a real session would
     const { SqliteBackend } = await import("../src/storage/sqliteBackend.ts");
+    const persisted = new SqliteBackend(dbPath);
+    persisted.saveRegistry([{ ...registry.get("sender")!, token: registry.tokenOf("sender") }]);
+    persisted.close();
     const res = (await down.send({
       from: "sender",
       to: "receiver",

@@ -335,10 +335,14 @@ export function main(): void {
     }),
     socketPath: config.socketPath,
     onRefusal: (req, code) => {
-      const a = (req.args ?? {}) as Record<string, unknown>;
+      if (req?.op === "unlock") {
+        brokerLog(config.logPath, `refused op=unlock code=${code}`);
+        return;
+      }
+      const a = (req?.args ?? {}) as Record<string, unknown>;
       const who = a.from ?? a.alias ?? "?";
       const what = a.to ?? a.corrId ?? a.msgId ?? "";
-      brokerLog(config.logPath, `refused op=${req.op} code=${code} from=${String(who)}${what ? ` re=${String(what)}` : ""}`);
+      brokerLog(config.logPath, `refused op=${req?.op} code=${code} from=${String(who)}${what ? ` re=${String(what)}` : ""}`);
     },
   });
   writeFileSync(config.pidPath, String(process.pid));

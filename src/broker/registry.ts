@@ -141,7 +141,7 @@ export class Registry {
     const prev = this.entries.get("user");
     this.entries.set("user", {
       alias: "user",
-      sessionId: prev?.sessionId ?? "svc:user",
+      sessionId: "svc:user",
       cwd: info.cwd,
       caps: info.caps ?? [],
       pid: null,
@@ -165,8 +165,9 @@ export class Registry {
     const token = `own-${randomBytes(32).toString("base64url")}`;
     const name = keep ? label : `${label}-${randomBytes(4).toString("hex")}`;
     const live = this.ownerSessions.filter((o) => o.label !== name && (o.expiresAt === null || o.expiresAt > now));
-    this.ownerSessions = [...live, { label: name, tokenSha256: sha256(token), createdAt: now, expiresAt: keep ? null : now + ttlS }];
-    this.backend.saveOwnerSessions(this.ownerSessions);
+    const sessions = [...live, { label: name, tokenSha256: sha256(token), createdAt: now, expiresAt: keep ? null : now + ttlS }];
+    this.backend.saveOwnerSessions(sessions);
+    this.ownerSessions = sessions;
     return token;
   }
 
@@ -301,6 +302,7 @@ export class Registry {
     // IDENTIFY YOURSELF probes and one session messaging itself.
     const bySid = new Map<string, string[]>();
     for (const e of this.entries.values()) {
+      if (e.alias === "user") continue;
       const list = bySid.get(e.sessionId) ?? [];
       list.push(e.alias);
       bySid.set(e.sessionId, list);
@@ -310,7 +312,7 @@ export class Registry {
       caps: [...e.caps],
       status: this.statusOf(e),
       token: null, // never expose tokens in the public roster
-      sessionAliases: [...(bySid.get(e.sessionId) ?? [e.alias])].sort(),
+      sessionAliases: e.alias === "user" ? ["user"] : [...(bySid.get(e.sessionId) ?? [e.alias])].sort(),
       // Liveness is heartbeat recency, floored by a process check so a long turn
       // cannot read as death. The age travels with it so the reader can judge.
       sinceSeenS: Math.max(0, this.now() - e.lastSeen),

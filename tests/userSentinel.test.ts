@@ -5,7 +5,7 @@
  */
 
 import { beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
@@ -154,11 +154,18 @@ describe("the owner view: the login password opens every mailbox", () => {
     const fixture = crypto.randomUUID();
     const broker = startBroker({ router: new Router(backend, registry, () => 1000, () => `msg-o${++n}`, null, () => {}, {}, false, null, 600, { checkPassword: async (p) => p === fixture }), socketPath: `/tmp/cipc-owner-${process.pid}.sock` });
     try {
-      const desk = new Client(broker.socketPath, undefined, mkdtempSync(join(tmpdir(), "cipc-owner-"))); // holds only the owner token
+      const ownerDir = mkdtempSync(join(tmpdir(), "cipc-owner-"));
+      const desk = new Client(broker.socketPath, undefined, ownerDir); // holds only the owner token
       const agents = new Client(broker.socketPath, undefined, mkdtempSync(join(tmpdir(), "cipc-agents-")));
       expect(await unlockOwner("invalid", desk)).toBeNull();
       expect(await unlockOwner(fixture, desk)).toEqual({ alias: "user", mode: "owner" });
       await desk.register("user", { sessionId: "svc:user", cwd: "/", service: true });
+      expect(existsSync(join(ownerDir, "user"))).toBe(false);
+      const restored = new Client(broker.socketPath, undefined, ownerDir);
+      const kept = await desk.unlockOwner(fixture, { label: "frontdesk", keep: true });
+      restored.useOwnerToken(kept);
+      expect((await restored.register("user", { sessionId: "svc:user", cwd: "/", service: true })).registered).toBe(true);
+      expect(existsSync(join(ownerDir, "user"))).toBe(false);
       await agents.register("agent-a", { sessionId: "sid-a", cwd: "/w" });
       await agents.register("agent-b", { sessionId: "sid-b", cwd: "/w" });
       await agents.send({ from: "agent-b", to: "agent-a", kind: "inform", body: "the parser is green" });
@@ -169,7 +176,7 @@ describe("the owner view: the login password opens every mailbox", () => {
       expect((await target!.fetch()).messages.map((m: { body: string }) => m.body)).toEqual(["the parser is green"]);
       expect((await agents.check("agent-a")).messages).toHaveLength(1);
       const shut = await fetchFabric(desk, undefined, false, false);
-      expect(shut.peerInboxes.get("agent-a")).toBeNull(); // without the owner view, not ours to read
+      expect(shut.peerInboxes.get("agent-b")).toBeNull(); // without the owner view, not ours to read
       await expect(desk.check("agent-a", true)).rejects.toThrow(/unauthorized/); // the owner looks; it never takes the mail
     } finally {
       broker.stop();

@@ -193,6 +193,7 @@ export class Router {
       this.registry.registerOwnerRow({ cwd: a.cwd ?? "", caps: a.caps });
       return ok({ alias: "user", registered: true, replaced: false });
     }
+    if (a.sessionId === "svc:user") return fail("bad_args", "the owner service has a dedicated session");
     // An alias is interpolated raw into every rendered ⟨…⟩ frame; neutralization
     // covers brackets but not control chars — a newline would forge a whole extra
     // line in a peer's context. Reject anything the slug wouldn't preserve, at this
@@ -291,7 +292,8 @@ export class Router {
    * is never stored or logged, and the token goes back only in this reply.
    */
   async unlockOwner(req: Request): Promise<Response> {
-    const a = req.args as { password?: unknown; label?: unknown; keep?: unknown; ttlS?: unknown };
+    if (req.v !== PROTOCOL_VERSION) return fail("bad_version", "incompatible protocol version");
+    const a = (req.args ?? {}) as { password?: unknown; label?: unknown; keep?: unknown; ttlS?: unknown };
     const label = typeof a.label === "string" && a.label ? a.label : "owner";
     if (!OWNER_LABEL.test(label)) return fail("bad_args", "the label is lowercase letters, digits, dots and dashes");
     if (typeof a.password !== "string" || !a.password) return fail("bad_args", "unlock needs the login password");

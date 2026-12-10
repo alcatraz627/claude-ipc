@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { Registry } from "../src/broker/registry.ts";
 import { makeMessage, type Message } from "../src/models.ts";
 import type { StorageBackend } from "../src/storage/base.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
@@ -26,6 +27,22 @@ function backendSuite(name: string, make: () => StorageBackend): void {
       db.append(m("m1", { body: "second" }));
       expect(db.get("m1")?.body).toBe("first");
       expect(db.get("nope")).toBeNull();
+    });
+
+    test("kept owner sessions rotate by label and short sessions expire across restart", () => {
+      let now = 1000;
+      const restart = () => new Registry(db, () => now, { idleS: 10, offlineS: 20 });
+      const first = restart();
+      const temporary = first.openOwnerSession("cli", false, 120);
+      const previous = first.openOwnerSession("frontdesk", true, 0);
+      const current = first.openOwnerSession("frontdesk", true, 0);
+      expect(db.loadOwnerSessions().every((s) => /^[0-9a-f]{64}$/.test(s.tokenSha256))).toBe(true);
+      expect(restart().isOwnerToken(temporary)).toBe(true);
+      now += 120;
+      const restarted = restart();
+      expect(restarted.isOwnerToken(previous)).toBe(false);
+      expect(restarted.isOwnerToken(temporary)).toBe(false);
+      expect(restarted.isOwnerToken(current)).toBe(true);
     });
 
     test("an owner quote survives the round trip", () => {

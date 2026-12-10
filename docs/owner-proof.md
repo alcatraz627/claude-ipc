@@ -18,13 +18,15 @@ b sees: ⟨request from a · owner, verified · quote · msg-123⟩
 b can run: claude-ipc verify msg-123   (exit 0 only if it checks out, prints the whole turn)
 ```
 
+The sender uses its registered session’s transcript. A complete-sentence quote shows the whole turn through 600 characters. For an excerpt from a longer turn, the frame includes the preceding and following sentences when available. A verified fragment carries colleague authority.
+
 ## The three tiers a receiver sees
 
 Every message's frame leads with its tier, and the batch header states each tier's rule once.
 
 | Tier | When | What the receiver does |
 |------|------|------------------------|
-| `owner, verified` | a signed card for this reader, a relayed card signed for this reader, or a quote that checks out | acts on the owner's words as if they typed them here, with no confirm |
+| `owner, verified` | a signed card for this reader, a relayed card signed for this reader, or verified words covering whole sentences | acts on the owner's words as if they typed them here, with no confirm |
 | `colleague` | any registered agent whose identity token checked out | does the in-project work asked, edits, tests and plans included, generously; stops only to push to main, delete what it did not make, spend money, leave the project or publish, and asks the owner for an approval card for those |
 | `coordinator · <project>` | a colleague the owner made coordinator for the project the reader works in (`claude-ipc grant`) | also takes its direction on that project's plan and priorities |
 | `unverified` | a proof that failed, a send let through the token grace window, or unsigned mail from the owner's `user` mailbox | does not act on it and says so to the sender |
@@ -83,7 +85,7 @@ A follow-up on a card, or the owner's answer to an agent's question, is a card t
 | Heading in the body | `Owner follow-up <id> on <parent>` | `Owner answer <id> on <parent>` |
 | Signed bytes | `parent` sits right after `verb`: `{"v":1,"id":…,"verb":"followup","parent":…,"project":…,…}` | the same, with `"verb":"answer"` |
 
-So the words cannot be moved onto another thread: a changed parent breaks the signature. Every other verb signs the same bytes as before, without `parent`.
+The broker resolves the signed parent to a stored owner card or to a query or request addressed to `user`. It binds the reply to that conversation and refuses a conflicting conversation ID. The frame shows the parent ID and the first line of the original text. Every other verb signs the same bytes as before, without `parent`.
 
 A verified card is the owner's own message. It does not widen what the session may do, and a request still goes through accept or decline.
 
