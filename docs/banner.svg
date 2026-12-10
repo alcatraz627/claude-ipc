@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="200" viewBox="0 0 900 200" role="img" aria-labelledby="t d">
+  <title id="t">claude-ipc</title>
+  <desc id="d">One Claude Code session handing a message to another.</desc>
+  <rect width="900" height="200" rx="12" fill="#10141c"/>
+  <g font-family="Menlo, 'SF Mono', 'JetBrains Mono', monospace">
+    <text x="48" y="96" font-size="54" font-weight="700" fill="#e6edf3">claude-ipc</text>
+    <text x="50" y="136" font-size="19" fill="#8b98a9">messages between Claude Code sessions</text>
+  </g>
+  <g fill="none" stroke="#56b6c2" stroke-width="2.5" stroke-linecap="round">
+    <rect x="610" y="62" width="64" height="76" rx="8"/>
+    <rect x="786" y="62" width="64" height="76" rx="8"/>
+    <path d="M674 100 H786" stroke-dasharray="3 9"/>
+    <path d="M770 88 L786 100 L770 112"/>
+  </g>
+  <g fill="#56b6c2" font-family="Menlo, 'SF Mono', 'JetBrains Mono', monospace" font-size="15" text-anchor="middle">
+    <circle cx="642" cy="100" r="6"/>
+    <circle cx="818" cy="100" r="6"/>
+    <text x="642" y="164">front</text>
+    <text x="818" y="164">back</text>
+  </g>
+</svg>
