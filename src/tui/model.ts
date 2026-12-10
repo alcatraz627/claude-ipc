@@ -564,7 +564,7 @@ export function peerPreview(
       label: "last msg",
       value: `${lastMsg.kind} ${lastMsg.fromAlias}→${lastMsg.toAlias} · ${ageLabel(lastMsg.ts, nowS)} ago`,
     });
-    rows.push({ label: "", value: inlineHead(lastMsg.body, 200) });
+    rows.push({ label: "", value: lastMsg.bodyHidden ? "hidden · o in LOG" : inlineHead(lastMsg.body, 200) });
   }
   return { title: row.alias, rows };
 }

@@ -74,12 +74,13 @@ export interface FooterProps {
   onKey?: (k: string) => void;
 }
 
-/** The bottom row: counter, as many hints as fit, then the toast or the exits pinned right. */
+/** The bottom row: counter, then the toast or as many hints as fit, with the exits always pinned right. */
 export function FooterRow({ width, counter, hints, toast, modalOpen, onKey }: FooterProps) {
   const exits = modalOpen ? PANEL_EXITS : EXITS;
   // paddingX 1 on each side, a gap of 1 between children
-  const reserved = 2 + (counter ? counter.length + 1 : 0) + (toast ? Math.min(toast.text.length, Math.floor(width / 2)) : exitsWidth(exits)) + 2;
-  const shown = hints ? fitHints(hints, Math.max(0, width - reserved)) : [];
+  const reserved = 2 + (counter ? counter.length + 1 : 0) + exitsWidth(exits) + 2;
+  const room = Math.max(0, width - reserved);
+  const shown = hints ? fitHints(hints, room) : [];
   return (
     <Box paddingX={1} gap={1}>
       {counter && (
@@ -89,15 +90,17 @@ export function FooterRow({ width, counter, hints, toast, modalOpen, onKey }: Fo
           </Text>
         </Box>
       )}
-      {hints ? <KeyHints pairs={shown} onKey={onKey} /> : <Text dim> </Text>}
-      <Spacer />
       {toast ? (
         <Text bold color={toast.kind === "ok" ? theme.ok : theme.err} wrap="truncate-end">
-          {toast.text}
+          {toast.text.length > room ? `${toast.text.slice(0, Math.max(0, room - 1))}…` : toast.text}
         </Text>
+      ) : hints ? (
+        <KeyHints pairs={shown} onKey={onKey} />
       ) : (
-        <KeyHints pairs={exits} onKey={onKey} />
+        <Text dim> </Text>
       )}
+      <Spacer />
+      <KeyHints pairs={exits} onKey={onKey} />
     </Box>
   );
 }

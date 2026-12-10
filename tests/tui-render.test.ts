@@ -104,4 +104,13 @@ describe("header and footer rows at 80 columns", () => {
     expect(fitHints(PEER_HINTS, 23)).toEqual([["↑↓", "move"], ["enter", "compose"]]);
     expect(fitHints(PEER_HINTS, 3)).toEqual([]);
   });
+
+  test("a toast takes the hints' place, so the exits stay on screen while it shows", () => {
+    const line = rows(
+      React.createElement(FooterRow, { width: 80, counter: "[1/4]", hints: PEER_HINTS, toast: { text: "read-only: @ picks an identity, then compose works", kind: "err" } }),
+      80,
+    )[0]!.replace(/\s+/g, " ");
+    expect(line).toContain("read-only: @ picks an identity");
+    expect(line).toContain("? help · q quit");
+  });
 });
