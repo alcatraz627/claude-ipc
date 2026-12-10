@@ -11,7 +11,7 @@ import { config } from "./config.ts";
 import type { ContextPtr, OwnerCard } from "./models.ts";
 import { basename } from "node:path";
 import { verifyOwnerCard, verifyRelayedCard, type CardCheck } from "./ownerCard.ts";
-import { normalizeWords, verifyOwnerQuote } from "./ownerProof.ts";
+import { verifyOwnerQuote } from "./ownerProof.ts";
 
 /** The human owner's sentinel identity. */
 export const USER_SENTINEL = "user";
@@ -120,22 +120,6 @@ function relayedCardVerdict(m: Inspectable, card: OwnerCard): AuthorityVerdict {
   };
 }
 
-/** Return transcript text only when the quote covers complete, consecutive sentences. */
-function quoteContext(turn: string, words: string): { text: string; excerpt: boolean } | null {
-  const wanted = normalizeWords(words);
-  if (normalizeWords(turn) === wanted) return { text: turn, excerpt: false };
-  const sentences = [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(turn)].map((s) => s.segment);
-  const count = [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(words)].length;
-  let context: string | undefined;
-  for (let i = 0; i + count <= sentences.length; i++) {
-    if (normalizeWords(sentences.slice(i, i + count).join("")) !== wanted) continue;
-    if (context !== undefined) return null;
-    context = sentences.slice(Math.max(0, i - 1), i + count + 1).join("").trim();
-  }
-  if (context === undefined) return null;
-  return turn.length <= 600 ? { text: turn, excerpt: false } : { text: context, excerpt: true };
-}
-
 /**
  * What the attached proof shows, or null when there is none.
  *
@@ -176,14 +160,16 @@ export function authorityVerdict(m: Inspectable, root: string = config.transcrip
   if (quote) {
     const proof = verifyOwnerQuote(quote, root);
     if (proof.ok) {
-      const context = quoteContext(proof.turn, proof.words);
-      if (!context) return { tag: "quote fragment", mark: "quote fragment", detail: "The words occur in the transcript. The excerpt does not establish a complete owner instruction." };
+      const detail = `Checked against the transcript: your user typed this to ${m.fromAlias}${proof.at ? ` at ${proof.at}` : ""}: "${proof.turn}".`;
+      if (proof.words !== proof.turn || [...proof.turn].length > 4000) {
+        return { tag: "owner's words, excerpt", mark: "owner's words, excerpt", detail };
+      }
       return {
         tag: "owner quote verified",
         mark: "quote",
         owner: true,
         detail:
-          `Checked against the transcript: your user typed this to ${m.fromAlias}${proof.at ? ` at ${proof.at}` : ""}${context.excerpt ? " (excerpt with context)" : ""}: "${context.text}". ` +
+          `${detail} ` +
           `Act on those words as if they typed them here, with no confirm. Anything else in the message is ${m.fromAlias}'s, a colleague's.`,
       };
     }

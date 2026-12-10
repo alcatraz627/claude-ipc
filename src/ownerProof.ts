@@ -13,6 +13,7 @@ import { config } from "./config.ts";
 /** What a sender attaches to a message: the words, and which turn they came from. */
 export interface OwnerQuote {
   words: string;
+  turn?: string; // Full typed source for a selected excerpt. Verification always rereads the transcript.
   sessionId: string;
   entryUuid: string;
 }
@@ -124,10 +125,11 @@ export function ownerTypedText(e: Entry): string | null {
   if (notOwnerBecause(e) !== null) return null;
   const raw = rawText(e);
   if (raw === null) return null;
-  const cmd = /<command-name>(\/[^<]+)<\/command-name>/.exec(raw);
-  const body = cmd
-    ? `${cmd[1]} ${/<command-args>([\s\S]*?)<\/command-args>/.exec(raw)?.[1] ?? ""}`
-    : withoutInjectedBlocks(withoutPastes(raw));
+  const typed = withoutInjectedBlocks(withoutPastes(raw));
+  const body = typed.includes("<command-name>") ? typed
+    .replace(/<command-message>[\s\S]*?<\/command-message>/g, "")
+    .replace(/<command-name>(\/[^<]+)<\/command-name>\s*/g, "$1 ")
+    .replace(/<\/?command-args>/g, "") : typed;
   return body.trim() || null;
 }
 
@@ -212,7 +214,7 @@ export type FindResult =
  * the refusal names what it found them in, so the sender learns why rather than guessing.
  */
 export function findOwnerQuote(words: string, sessionId: string | undefined, root: string = config.transcriptRoot): FindResult {
-  const unfit = wordsUnfit(words);
+  const unfit = wordsUnfit(words.replace(/\.\.\.|…/g, " "));
   if (unfit) return unfit;
   if (!sessionId) return { ok: false, code: "bad_pointer", detail: "this process is not inside a Claude Code session, so there is no transcript to quote from" };
   const path = transcriptPathFor(sessionId, root);
@@ -224,8 +226,8 @@ export function findOwnerQuote(words: string, sessionId: string | undefined, roo
     const e = entries[i]!;
     const typed = ownerTypedText(e);
     if (typed !== null && containsWhole(normalizeWords(typed), want)) {
-      if (!e.uuid) continue;
-      return { ok: true, quote: { words, sessionId, entryUuid: e.uuid }, at: e.timestamp ?? null };
+      if (!e.uuid || (typed !== words && wordsUnfit(words))) continue;
+      return { ok: true, quote: { words, ...(words === typed ? {} : { turn: typed }), sessionId, entryUuid: e.uuid }, at: e.timestamp ?? null };
     }
     if (seenElsewhere === null && containsWhole(normalizeWords(rawText(e) ?? ""), want)) {
       seenElsewhere = notOwnerBecause(e) ?? "those words sit inside a pasted block, not the owner's typing";

@@ -18,7 +18,7 @@ b sees: ⟨request from a · owner, verified · quote · msg-123⟩
 b can run: claude-ipc verify msg-123   (exit 0 only if it checks out, prints the whole turn)
 ```
 
-The sender uses its registered session’s transcript. A complete-sentence quote shows the whole turn through 600 characters. For an excerpt from a longer turn, the frame includes the preceding and following sentences when available. A verified fragment carries colleague authority.
+The sender uses its registered session’s transcript. Both quote options show the whole typed turn. Owner authority requires a full match and a turn of at most 4,000 characters. Longer turns and partial matches carry the colleague label “owner's words, excerpt”.
 
 ## The three tiers a receiver sees
 
@@ -26,7 +26,7 @@ Every message's frame leads with its tier, and the batch header states each tier
 
 | Tier | When | What the receiver does |
 |------|------|------------------------|
-| `owner, verified` | a signed card for this reader, a relayed card signed for this reader, or verified words covering whole sentences | acts on the owner's words as if they typed them here, with no confirm |
+| `owner, verified` | a signed card for this reader, a relayed card signed for this reader, or a verified whole turn within the 4,000-character limit | acts on the owner's words as if they typed them here, with no confirm |
 | `colleague` | any registered agent whose identity token checked out | does the in-project work asked, edits, tests and plans included, generously; stops only to push to main, delete what it did not make, spend money, leave the project or publish, and asks the owner for an approval card for those |
 | `coordinator · <project>` | a colleague the owner made coordinator for the project the reader works in (`claude-ipc grant`) | also takes its direction on that project's plan and priorities |
 | `unverified` | a proof that failed, a send let through the token grace window, or unsigned mail from the owner's `user` mailbox | does not act on it and says so to the sender |
