@@ -201,13 +201,12 @@ export class MemoryBackend implements StorageBackend {
     return this.claims.get(msgId) ?? null;
   }
 
-  passProject(msgId: string, alias: string): void {
-    this.passes.add(`${msgId}\0${alias}`);
+  passProject(msgId: string, sessionId: string): void {
+    this.passes.add(`${msgId}\0${sessionId}`);
   }
 
-  projectStanding(msgId: string, alias: string): "claimed" | "passed" | null {
-    if (this.claims.get(msgId) === alias) return "claimed";
-    return this.passes.has(`${msgId}\0${alias}`) ? "passed" : null;
+  hasPassedProject(msgId: string, sessionId: string): boolean {
+    return this.passes.has(`${msgId}\0${sessionId}`);
   }
 
   getAwaiting(originId: string): Awaiting | null {

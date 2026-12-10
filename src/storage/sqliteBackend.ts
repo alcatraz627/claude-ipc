@@ -213,6 +213,15 @@ export class SqliteBackend implements StorageBackend {
         // column already present on an existing DB — fine
       }
     }
+    this.db.transaction(() => {
+      if (this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_session_passes'").get()) return;
+      this.db.exec(`
+        CREATE TABLE project_session_passes (msg_id TEXT, session_id TEXT, PRIMARY KEY (msg_id, session_id));
+        INSERT OR IGNORE INTO project_session_passes
+          SELECT p.msg_id, r.session_id FROM project_passes p JOIN registry_snapshot r ON r.alias=p.alias
+          WHERE r.succeeded_sid IS NULL AND r.session_id IS NOT NULL;
+      `);
+    }).immediate();
     // Cursor never rewinds: resume from the persisted counter, floored to the
     // boot clock so a lost/older store still mints above every seq handed out.
     const persisted = (this.db.query(`SELECT value FROM seq_state WHERE key='counter'`).get() as { value: number } | null)
@@ -442,14 +451,12 @@ export class SqliteBackend implements StorageBackend {
     return r?.alias ?? null;
   }
 
-  passProject(msgId: string, alias: string): void {
-    this.db.query(`INSERT OR IGNORE INTO project_passes (msg_id, alias) VALUES (?,?)`).run(msgId, alias);
+  passProject(msgId: string, sessionId: string): void {
+    this.db.query("INSERT OR IGNORE INTO project_session_passes (msg_id, session_id) VALUES (?, ?)").run(msgId, sessionId);
   }
 
-  projectStanding(msgId: string, alias: string): "claimed" | "passed" | null {
-    if (this.projectClaim(msgId) === alias) return "claimed";
-    const p = this.db.query(`SELECT 1 FROM project_passes WHERE msg_id=? AND alias=?`).get(msgId, alias);
-    return p ? "passed" : null;
+  hasPassedProject(msgId: string, sessionId: string): boolean {
+    return !!this.db.query("SELECT 1 FROM project_session_passes WHERE msg_id=? AND session_id=?").get(msgId, sessionId);
   }
 
   markSuperseded(supersededId: string, bySupersedingId: string): void {

@@ -874,14 +874,16 @@ export class Router {
    */
   private stillOwedBy(messages: Message[], self: string | null): Message[] {
     if (!self) return messages;
+    const sessionId = this.registry.get(self)?.sessionId;
     return messages.filter((m) => {
-      if (this.backend.projectStanding(m.id, self) === "passed") return false;
       const owner = this.backend.projectClaim(m.id);
+      if (owner && (owner === self || (sessionId && this.registry.get(owner)?.sessionId === sessionId))) return true;
+      if (sessionId && this.backend.hasPassedProject(m.id, sessionId)) return false;
       // A claim only hides the work while its owner is still around to do it. Derive
       // that from liveness at read time rather than trusting the claim forever: a
       // session that claimed a job and then died would otherwise take it to the grave,
       // invisible to every other member — a silent way to lose work.
-      return owner === null || owner === self || !this.claimStillHeld(owner);
+      return owner === null || !this.claimStillHeld(owner);
     });
   }
 
@@ -1182,7 +1184,7 @@ export class Router {
     const origin = this.backend.originOf(a.msgId);
 
     if (origin && isProjectAddress(origin.toAlias)) {
-      this.backend.passProject(a.msgId, a.from);
+      this.backend.passProject(a.msgId, this.registry.get(a.from)!.sessionId);
       if (this.backend.isAwaitingOpen(a.msgId)) {
         const note = makeMessage({
           id: this.newId(),

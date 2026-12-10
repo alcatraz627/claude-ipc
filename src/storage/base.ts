@@ -57,9 +57,8 @@ export interface StorageBackend {
   /** Who owns this project ask, if anyone. */
   projectClaim(msgId: string): string | null;
   /** "Not me" — this member steps back without settling the ask for anyone else. */
-  passProject(msgId: string, alias: string): void;
-  /** Has this member already claimed or passed on this ask? */
-  projectStanding(msgId: string, alias: string): "claimed" | "passed" | null;
+  passProject(msgId: string, sessionId: string): void;
+  hasPassedProject(msgId: string, sessionId: string): boolean;
   /** Record that a later message supersedes an earlier one (D2 — mail order is not
    *  truth order). Advisory: it changes triage display, never delivery. */
   markSuperseded(supersededId: string, bySupersedingId: string): void;

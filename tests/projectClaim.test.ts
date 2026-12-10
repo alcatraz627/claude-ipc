@@ -8,15 +8,19 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { projectAddress } from "../src/projectAddress.ts";
+import { SqliteBackend } from "../src/storage/sqliteBackend.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 
 const PROJ = "/proj";
 
-function harness() {
-  const backend = new MemoryBackend();
+function harness(backend: MemoryBackend | SqliteBackend = new MemoryBackend()) {
   const registry = new Registry(backend, () => 1000, { idleS: 300, offlineS: 1800 });
   let n = 0;
   const router = new Router(backend, registry, () => 1000, () => `msg-${++n}`, null, () => {}, {}, false, null);
@@ -117,6 +121,49 @@ describe("declining project mail means 'not me', never 'nobody'", () => {
     expect(bobSees.map((m) => m.id)).toContain(id); // still his to take
     const annSees = call("check", { project: PROJ }, "ann").result?.messages as { id: string }[];
     expect(annSees.map((m) => m.id)).not.toContain(id); // but she is done with it
+  });
+
+  test("a project pass follows the session across sibling names and alias reuse", () => {
+    for (const backend of [new MemoryBackend(), new SqliteBackend()]) {
+      try {
+        const { call, reg, sendProject } = harness(backend);
+        reg("asker");
+        reg("first");
+        expect(call("register", { alias: "second", sessionId: "s-first", cwd: PROJ }, "first").ok).toBe(true);
+        const id = sendProject("asker", "review the report");
+        expect(call("decline", { from: "second", msgId: id }, "first").result?.passed).toBe(true);
+        expect(call("check", { project: PROJ }, "first").result?.messages).toEqual([]);
+        expect(call("deliver", { project: PROJ }, "first").result?.messages).toEqual([]);
+        expect(call("release", { alias: "second" }, "first").ok).toBe(true);
+        reg("second");
+        expect(call("check", { project: PROJ }, "first").result?.messages).toEqual([]);
+        expect(call("check", { project: PROJ }, "second").result?.messages).toMatchObject([{ id }]);
+      } finally { backend.close(); }
+    }
+  });
+
+  test("a legacy project pass binds to its known session at database upgrade", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "legacy-pass-")), "ipc.sqlite");
+    const legacy = new Database(file);
+    legacy.exec(`
+      CREATE TABLE project_passes (msg_id TEXT, alias TEXT, PRIMARY KEY (msg_id, alias));
+      CREATE TABLE registry_snapshot (alias TEXT PRIMARY KEY, session_id TEXT);
+      INSERT INTO registry_snapshot VALUES ('old-name','original-session');
+      INSERT INTO project_passes VALUES ('msg-1','old-name'), ('msg-2','missing-name');
+    `);
+    legacy.close();
+    const upgraded = new SqliteBackend(file);
+    expect(upgraded.hasPassedProject("msg-1", "original-session")).toBe(true);
+    upgraded.close();
+    const changed = new Database(file);
+    changed.run("UPDATE registry_snapshot SET session_id='successor'");
+    changed.run("INSERT INTO registry_snapshot(alias, session_id) VALUES ('missing-name','new-session')");
+    changed.close();
+    const reopened = new SqliteBackend(file);
+    try {
+      expect(reopened.hasPassedProject("msg-1", "successor")).toBe(false);
+      expect(reopened.hasPassedProject("msg-2", "new-session")).toBe(false);
+    } finally { reopened.close(); }
   });
 
   test("the sender is told someone PASSED, not that they were refused", () => {

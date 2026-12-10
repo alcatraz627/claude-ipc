@@ -73,8 +73,8 @@ describe("decline settles the ask", () => {
     // state now (see projectClaim.test.ts), not a consumed row.
     expect(backend.pending(proj).map((m) => m.id)).toContain(msgId);
     expect(backend.isAwaitingOpen(msgId)).toBe(true);
-    expect(backend.projectStanding(msgId, "member-a")).toBe("passed");
-    expect(backend.projectStanding(msgId, "member-b")).toBeNull();
+    expect(backend.hasPassedProject(msgId, "s2")).toBe(true);
+    expect(backend.hasPassedProject(msgId, "s3")).toBe(false);
   });
 
   test("the sender still gets the declined response", () => {
