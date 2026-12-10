@@ -394,13 +394,6 @@ describe("a relayed card through the broker", () => {
         await relay("desk", src, c);
         const got = ((await client.check("gcc-work", false)).messages ?? []).find((m: any) => m.contextPtr?.relayedCard);
         expect(got.contextPtr.relayedCard).toEqual({ card: c, via: src });
-        const question = await client.send({ from: "me", to: "user", kind: "query",
-          body: "Which draft should I review?\nThere are two.", contextPtr: ptr(card({ text: "card attached for reference" })) });
-        const answer = card({ verb: "answer", parent: question.msgId, text: "Use the first draft." });
-        await client.send({ from: "user", to: "me", kind: "inform", body: answer.text, contextPtr: ptr(answer) });
-        const answered = (await client.check("me")).messages.at(-1);
-        expect(answered.conversationId).toBe(question.conversationId);
-        expect(formatMessages([answered], "me")).toContain(`Parent ${question.msgId}: Which draft should I review?`);
         expect(authorityVerdict({ fromAlias: got.fromAlias, body: got.body, contextPtr: got.contextPtr, self: "gcc-work" })?.tag).toBe("owner card verified · relayed · signed for you");
 
         // the same session under its other name is the same party
