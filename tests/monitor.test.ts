@@ -1,12 +1,20 @@
 /**
  * `tail`, the live monitor: one glyph table shared with `-i`, a colour gate
  * that honours NO_COLOR, a way out that is not Ctrl-C, and no escape codes
- * written into a pipe.
+ * written into a pipe. It draws on the primary screen, every row of a frame.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Registry } from "../src/broker/registry.ts";
+import { Router } from "../src/broker/router.ts";
+import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
+import { run } from "../src/cli.ts";
 import { colorEnabled, monitorSnapshot, runTail, type TailIO } from "../src/monitor.ts";
+import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 import { STATUS_GLYPH } from "../src/tui/theme.ts";
 
 const viewer = (peers: Array<{ alias: string; status: string }>, messages: unknown[] = []) => ({
@@ -31,13 +39,10 @@ describe("monitor glyphs are the dashboard's glyphs", () => {
 });
 
 describe("colour gate", () => {
-  const tty = { stdout: true, stderr: true };
-  test("on only for two terminals, no NO_COLOR, no dumb TERM", () => {
-    expect(colorEnabled(tty, {})).toBe(true);
-    expect(colorEnabled(tty, { NO_COLOR: "1" })).toBe(false);
-    expect(colorEnabled(tty, { TERM: "dumb" })).toBe(false);
-    expect(colorEnabled({ stdout: true, stderr: false }, {})).toBe(false);
-    expect(colorEnabled({ stdout: false, stderr: true }, {})).toBe(false);
+  test("on only for a terminal with NO_COLOR unset", () => {
+    expect(colorEnabled(true, {})).toBe(true);
+    expect(colorEnabled(true, { NO_COLOR: "1" })).toBe(false);
+    expect(colorEnabled(false, {})).toBe(false);
   });
 
   test("a frame carries escapes only when colour is on", async () => {
@@ -58,20 +63,20 @@ describe("tail keeps a way out", () => {
       pause() {},
     });
     const written: string[] = [];
-    const io = { stdin, stdout: { rows: 24, write: (s: string) => void written.push(s) } } as unknown as TailIO;
+    const io = { stdin, stdout: { write: (s: string) => void written.push(s) } } as unknown as TailIO;
     return { io, stdin, written };
   }
 
-  test("q leaves, restoring the screen and the terminal mode", async () => {
+  test("q leaves, restoring the terminal mode; the screen is the primary one throughout", async () => {
     const { io, stdin, written } = fakeIO();
     const done = runTail(viewer([{ alias: "p", status: "live" }]), { color: false }, io);
     await Bun.sleep(30);
     stdin.emit("data", Buffer.from("q"));
     expect(await done).toBe(0);
     const all = written.join("");
-    expect(all).toContain("q quit"); // the footer names the exit
-    expect(all).toContain("\x1b[?1049h"); // entered the alternate screen
-    expect(all.endsWith("\x1b[?1049l")).toBe(true); // and left it last
+    expect(all).toContain("q quit"); // the header names the exit
+    // no alternate screen: a signal that skips cleanup then has no screen to strand
+    expect(all).not.toContain("\x1b[?1049");
     expect(stdin.raw).toEqual([true, false]);
   });
 
@@ -84,7 +89,7 @@ describe("tail keeps a way out", () => {
   });
 
   test("q leaves at once while a broker read is still in flight, and the late failure is swallowed", async () => {
-    const { io, stdin, written } = fakeIO();
+    const { io, stdin } = fakeIO();
     const stalled = {
       list: async () => ({ peers: [] }),
       history: () => new Promise<never>((_, reject) => setTimeout(() => reject(new Error("broker did not reply")), 300)),
@@ -95,12 +100,11 @@ describe("tail keeps a way out", () => {
     // the read has 270 ms left; leaving must not wait for it
     expect(await Promise.race([done, Bun.sleep(150).then(() => "waited for the read")])).toBe(0);
     expect(stdin.raw).toEqual([true, false]);
-    expect(written.join("").endsWith("\x1b[?1049l")).toBe(true);
     await Bun.sleep(350); // the read now fails; that must not surface as an unhandled rejection
   });
 
-  test("a full 80x24 frame keeps its first rows on screen", async () => {
-    const peers = Array.from({ length: 10 }, (_, i) => ({ alias: `p${i}`, status: "live" }));
+  test("a frame taller than the terminal is drawn whole, not cut to a row budget", async () => {
+    const peers = Array.from({ length: 21 }, (_, i) => ({ alias: `p${i}`, status: "live" }));
     const msgs = Array.from({ length: 10 }, (_, i) => ({
       fromAlias: "a",
       toAlias: "b",
@@ -116,13 +120,10 @@ describe("tail keeps a way out", () => {
     await Bun.sleep(30);
     stdin.emit("data", Buffer.from("q"));
     await done;
-    const clear = "\x1b[H\x1b[2J";
-    const draw = written.find((w) => w.startsWith(clear))!;
-    const lines = draw.slice(clear.length).split("\n");
-    // 24 rows: one more line, or a trailing newline, scrolls the top of the roster away
-    expect(lines.length).toBeLessThanOrEqual(24);
-    expect(lines[1]).toContain("peers (10 active");
-    expect(lines.at(-1)).toContain("q quit");
+    const draw = written.find((w) => w.startsWith("\x1b[2J\x1b[H"))!;
+    // 84e5030 wrote every row and let the terminal scroll; the messages must not be dropped
+    for (let i = 0; i < 10; i++) expect(draw).toContain(`m${i}`);
+    expect(draw).toContain("recent (10/10)");
   });
 
   test("a bare Esc leaves too, an arrow key does not", async () => {
@@ -138,6 +139,64 @@ describe("tail keeps a way out", () => {
     expect(ended).toBe(false);
     stdin.emit("data", Buffer.from("\x1b"));
     expect(await done).toBe(0);
+  });
+});
+
+describe("run(['tail']) is a function, not an exit", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ipc-tail-"));
+  const socketPath = join(dir, "b.sock");
+  let broker: BrokerHandle | undefined;
+  afterAll(() => {
+    broker?.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("q returns to the caller, whose finally still runs", async () => {
+    const backend = new MemoryBackend();
+    const registry = new Registry(backend, () => Math.floor(Date.now() / 1000), { idleS: 300, offlineS: 1800 });
+    const router = new Router(backend, registry, () => Math.floor(Date.now() / 1000), () => `m-${Math.random()}`, null);
+    broker = startBroker({ router, socketPath });
+
+    // stand-ins for a terminal: both ends report a TTY, and what tail draws is captured
+    const realExit = process.exit;
+    const realWrite = process.stdout.write;
+    const flags = ["stdin", "stdout"] as const;
+    const savedTTY = flags.map((k) => Object.getOwnPropertyDescriptor(process[k], "isTTY"));
+    let exited: number | undefined;
+    let drew = false;
+    let ranFinally = false;
+    let code: number | undefined;
+    process.exit = ((c?: number) => {
+      exited = c ?? 0;
+      throw new Error("run() ended the process");
+    }) as typeof process.exit;
+    process.stdout.write = ((s: string) => {
+      if (String(s).includes("claude-ipc")) drew = true;
+      return true;
+    }) as typeof process.stdout.write;
+    for (const k of flags) Object.defineProperty(process[k], "isTTY", { value: true, configurable: true });
+    try {
+      const pending = run(["tail"], { socketPath });
+      for (let i = 0; i < 100 && !drew; i++) await Bun.sleep(30);
+      process.stdin.emit("data", Buffer.from("q"));
+      try {
+        code = await pending;
+      } finally {
+        ranFinally = true;
+      }
+    } catch {
+      // exited is the assertion below; a throw here is the planted fault or a real one
+    } finally {
+      process.exit = realExit;
+      process.stdout.write = realWrite;
+      flags.forEach((k, i) => {
+        if (savedTTY[i]) Object.defineProperty(process[k], "isTTY", savedTTY[i]!);
+        else delete (process[k] as { isTTY?: boolean }).isTTY;
+      });
+    }
+    expect(exited).toBeUndefined();
+    expect(ranFinally).toBe(true);
+    expect(code).toBe(0);
   });
 });
 
