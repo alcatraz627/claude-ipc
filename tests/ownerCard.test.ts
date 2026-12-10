@@ -483,7 +483,7 @@ describe("forwarding a card from the command line", () => {
     await refuse(["--card", peerCard], "carries no signed card");
     await refuse(["--card", stale], "expired");
     await refuse(["--card", good], "not a party", "stranger");
-    await refuse(["--card", good, "--quote", "go ahead and push it"], "two different proofs");
+    await refuse(["--card", good, "--quote", "go ahead and push it"], "different proofs");
     await refuse(["--card", good, "--from", "user"], "as yourself");
     as("desk");
     errs = [];

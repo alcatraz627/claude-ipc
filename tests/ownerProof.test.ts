@@ -340,6 +340,20 @@ describe("over a real socket", () => {
     expect(formatMessages(box.messages, "receiver")).toContain("· owner quote verified ·");
   });
 
+  test("send --for-owner attaches the owner's latest turn whole, and the receiver sees it verified", async () => {
+    const said = "tell receiver to use the second trace... the first one is stale";
+    writeTranscript("sid-relay", [line("r1", { ...human, ...msg("an older ask about something else entirely") }), line("r2", { ...human, ...msg(said) })]);
+    setSession("sid-relay", "sender");
+    expect(await cli(["send", "--to", "receiver", "--for-owner", "Passing on what our user just asked"])).toBe(0);
+    const box = (await client.check("receiver")) as { messages: Parameters<typeof formatMessages>[0] };
+    expect(box.messages[0]!.contextPtr?.ownerQuote).toEqual({ words: said, sessionId: "sid-relay", entryUuid: "r2" });
+    expect(formatMessages(box.messages, "receiver")).toContain("· owner quote verified ·");
+    writeTranscript("sid-short", [line("s1", { ...human, ...msg("yes do it") })]);
+    setSession("sid-short", "sender");
+    expect(await cli(["send", "--to", "receiver", "--for-owner", "go"])).toBe(2);
+    expect(errs.join("\n")).toContain("too short");
+  });
+
   test("send --quote refuses and sends nothing when the owner did not type the words", async () => {
     setSession(SID, "sender");
     expect(await cli(["send", "--to", "receiver", "--quote", "merge everything into main today", "the owner said so"])).toBe(2);

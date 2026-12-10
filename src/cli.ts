@@ -18,7 +18,7 @@ import { humanAge, type ContextPtr, type Grant, type OwnerCard } from "./models.
 import { monitorSnapshot } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
 import { verifyOwnerCard, verifyRelayedCard } from "./ownerCard.ts";
-import { findOwnerQuote, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
+import { findOwnerQuote, latestOwnerTurn, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
 import { resolveSessionPid } from "./sessionPid.ts";
 
 /**
@@ -213,7 +213,7 @@ function parseDuration(s: string): number | null {
 
 // Presence-only flags: never consume the following token as a value, so they can
 // sit anywhere on the line (e.g. `reply <id> --from x --partial <body...>`).
-const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply"]);
+const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply", "for-owner"]);
 
 function parse(argv: string[]): { cmd: string; positional: string[]; flags: Record<string, FlagValue> } {
   const cmd = argv[0] ?? "help";
@@ -247,7 +247,7 @@ const USAGE = `claude-ipc — cross-session messaging
                               --takeover = take a name from a session still running)
   release <alias>            (give up a name for good; its row stays offline only while mail waits in it)
   send   --to <b> | --to-project <dir|name> [--from <a>] [--source <tool>] [--quote "<owner's words>"]
-         [--card <msg-id>] [--kind inform|query|request] [--ttl N]
+         [--for-owner] [--card <msg-id>] [--kind inform|query|request] [--ttl N]
          [--expect-reply] [--reply-by|--follow-up 5m|90s|none] [--no-reply-expected] <body...> | --body-file <path>
                              (--body-file: read the body from a file, byte-exact — use it when the
                               body has backticks, quotes, or $() the shell would eat.)
@@ -255,6 +255,8 @@ const USAGE = `claude-ipc — cross-session messaging
                               Registers the name as a service on first use.)
                              (--quote: attach the owner's exact words from THIS session's transcript, so
                               the receiver can check them. Refuses to send if the owner did not type them.)
+                             (--for-owner: passing on what the owner just asked? Attaches their latest typed
+                              turn, whole, so the receiver sees their words verified. Refuses if it is too short.)
                              (--card: forward the owner's signed card from a message in YOUR mailbox
                               history, with your words as the note. The receiver checks the signature
                               itself. Refuses to send if the card does not verify here.)
@@ -321,7 +323,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   register: ["as", "tty", "service", "takeover"],
   release: [],
   verify: ["json"],
-  send: ["to", "to-project", "from", "source", "quote", "card", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "no-reply-expected", "body", "body-file"],
+  send: ["to", "to-project", "from", "source", "quote", "card", "for-owner", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "no-reply-expected", "body", "body-file"],
   reply: ["from", "corr", "status", "partial", "body", "body-file"],
   inbox: ["alias", "consume", "project"],
   count: ["alias", "project", "cursor", "unseen"],
@@ -464,7 +466,7 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
   if (actingAs === USER_SENTINEL && inAgentShell()) {
     console.error(
       `"${USER_SENTINEL}" is the owner, and this shell belongs to an agent. ${cmd === "send" ? "NOTHING WAS SENT" : "Nothing was done"}. ` +
-        `Act as yourself; to carry the owner's words, send with --quote "<their words>".`,
+        `Act as yourself; to carry the owner's words, send with --for-owner or --quote "<their words>".`,
     );
     return 2;
   }
@@ -666,11 +668,19 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         // Refused before anything else can happen: a sender asking to attach proof must
         // never end up sending the same claim without it.
         let contextPtr: ContextPtr | undefined = ownerTerminalStamp(from);
-        if (flags.quote !== undefined && flags.card !== undefined) {
-          console.error(`--quote and --card are two different proofs. Pass one. NOTHING WAS SENT.`);
+        const proofs = [flags.quote, flags.card, flags["for-owner"]].filter((p) => p !== undefined).length;
+        if (proofs > 1) {
+          console.error(`--quote, --card and --for-owner are different proofs. Pass one. NOTHING WAS SENT.`);
           return 2;
         }
-        if (flags.quote !== undefined) {
+        if (flags["for-owner"] === true) {
+          const found = latestOwnerTurn(process.env.CLAUDE_CODE_SESSION_ID);
+          if (!found.ok) {
+            console.error(`--for-owner: ${found.detail}. NOTHING WAS SENT.`);
+            return 2;
+          }
+          contextPtr = { sessionId: found.quote.sessionId, transcriptPath: "", cwd: process.cwd(), ownerQuote: found.quote };
+        } else if (flags.quote !== undefined) {
           if (typeof flags.quote !== "string") {
             console.error(`--quote wants the owner's exact words, such as: --quote "go ahead and push it"`);
             return 2;

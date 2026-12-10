@@ -245,6 +245,8 @@ describe("flag wiring — every allowlisted flag observably does something", () 
       seen = [];
       expect(await cli(["send", "--to", "peer", "--from", "me", "--quote", "something never typed here", "Q2"])).toBe(2);
       expect(captured("send").length).toBe(0);
+      await cli(["send", "--to", "peer", "--from", "me", "--for-owner", "Q3"]);
+      expect(captured("send")[0]).toMatchObject({ contextPtr: { ownerQuote: { words: "please go ahead and merge", entryUuid: "fw-u1" } } });
     } finally {
       if (prev === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
       else process.env.CLAUDE_CODE_SESSION_ID = prev;

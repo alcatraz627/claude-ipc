@@ -237,6 +237,30 @@ export function findOwnerQuote(words: string, sessionId: string | undefined, roo
 }
 
 /**
+ * The owner's newest typed turn in this session, whole, as a quote a sender can attach.
+ *
+ * This is what `send --for-owner` carries: the turn the owner just typed, so an agent passing
+ * their ask on never has to pick or retype the words. A turn too short to mean anything on its
+ * own is refused rather than swapped for an older one, which might be about something else.
+ */
+export function latestOwnerTurn(sessionId: string | undefined, root: string = config.transcriptRoot): FindResult {
+  if (!sessionId) return { ok: false, code: "bad_pointer", detail: "this process is not inside a Claude Code session, so there is no transcript to quote from" };
+  const path = transcriptPathFor(sessionId, root);
+  if (!path) return { ok: false, code: "transcript_missing", detail: `no transcript found for session ${sessionId}` };
+  const entries = userEntries(path);
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!;
+    const typed = ownerTypedText(e);
+    if (typed === null || !e.uuid) continue;
+    if (countWords(typed) < 4) {
+      return { ok: false, code: "too_short", detail: `your user's latest turn ("${typed}") is too short to carry a meaning of its own; quote the words that do with --quote` };
+    }
+    return { ok: true, quote: { words: typed, sessionId, entryUuid: e.uuid }, at: e.timestamp ?? null };
+  }
+  return { ok: false, code: "words_absent", detail: "your user has not typed anything in this session yet" };
+}
+
+/**
  * Re-check a quote against the transcript: did the owner type these words in that turn?
  *
  * A pass proves the words, nothing more. Whether they cover what is being asked is the
@@ -247,7 +271,9 @@ export function verifyOwnerQuote(quote: OwnerQuote | null | undefined, root: str
   if (typeof quote.words !== "string" || typeof quote.sessionId !== "string" || typeof quote.entryUuid !== "string") {
     return { ok: false, code: "bad_pointer", detail: "the quote is malformed" };
   }
-  const unfit = wordsUnfit(quote.words);
+  // An ellipsis is only a stitch when the quote is part of a turn. The whole turn, which is
+  // what --for-owner attaches, holds the owner's own ellipses, so that check waits for the turn.
+  const unfit = wordsUnfit(quote.words.replace(/\.\.\.|…/g, " "));
   if (unfit) return unfit;
   if (!SAFE_SESSION.test(quote.sessionId) || quote.sessionId.includes("..")) {
     return { ok: false, code: "bad_pointer", detail: "the quote names an impossible session id" };
@@ -259,6 +285,10 @@ export function verifyOwnerQuote(quote: OwnerQuote | null | undefined, root: str
   const because = notOwnerBecause(entry);
   if (because) return { ok: false, code: "not_owner_turn", detail: `the owner did not type that turn: ${because}` };
   const typed = ownerTypedText(entry);
+  if (typed === null || normalizeWords(typed) !== normalizeWords(quote.words)) {
+    const stitched = wordsUnfit(quote.words);
+    if (stitched) return stitched;
+  }
   if (typed === null || !containsWhole(normalizeWords(typed), normalizeWords(quote.words))) {
     return { ok: false, code: "words_absent", detail: "the owner typed that turn, but those words are not in what they typed" };
   }
