@@ -508,11 +508,14 @@ export class Router {
       const parents = question && question.toAlias === "user" && (question.kind === "query" || question.kind === "request")
         ? [question]
         : this.backend.history({ peer: "user" }).filter((m) => m.fromAlias === "user" && m.contextPtr?.card?.id === card.parent);
-      const parent = parents.length === 1 ? parents[0] : undefined;
-      if (!parent?.conversationId || (a.conversationId != null && a.conversationId !== parent.conversationId)) {
+      const threads = new Set(parents.map((m) => m.conversationId ??
+        (card.verb === "followup" && m.fromAlias === "user" && m.kind === "inform" ? m.id : null)));
+      const parent = parents[0];
+      const [thread] = threads;
+      if (!parent || !thread || threads.size !== 1 || (a.conversationId != null && a.conversationId !== thread)) {
         return fail("bad_args", "the conversation must match the signed reply's stored parent");
       }
-      conversationId = parent.conversationId;
+      conversationId = thread;
       const parentText = parent.fromAlias === "user" ? parent.contextPtr?.card?.text ?? parent.body : parent.body;
       const firstLine = parentText.trim().split(/\r?\n/, 1)[0] ?? "";
       contextPtr!.cardParent = { id: card.parent, firstLine, conversationId };

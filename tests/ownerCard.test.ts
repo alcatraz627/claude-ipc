@@ -221,6 +221,35 @@ test("the vector shared with frontdesk verifies here too", () => {
 
 describe("a card survives the trip through the broker", () => {
   for (const [name, make] of [["memory", () => new MemoryBackend()], ["sqlite", () => new SqliteBackend(join(dir, `rt-${Math.random().toString(36).slice(2)}.sqlite`))]] as const) {
+    for (const kind of ["inform", "request"] as const) {
+      test(`follow-up to ${kind} on the ${name} store`, () => {
+        const backend = make();
+        const registry = new Registry(backend, () => NOW, { idleS: 300, offlineS: 1800 });
+        let seq = 0;
+        const router = new Router(backend, registry, () => NOW, () => `msg-parent${++seq}`, null);
+        registry.registerOwnerRow({ cwd: "/" });
+        registry.register("me", { sessionId: "sid-me", cwd: "/" });
+        const token = registry.openOwnerSession("test", false, 60);
+        const send = (c: OwnerCard, kind: string, conversationId?: string) => router.handle({
+          v: 1, op: "send", token, args: { from: "user", to: "me", kind, body: bodyOf(c), contextPtr: ptr(c), conversationId },
+        });
+        try {
+          const parent = card({ text: "Review the draft" });
+          const root = send(parent, kind);
+          if (!root.ok) throw Error(root.error.code);
+          const { msgId, conversationId } = root.result as { msgId: string; conversationId: string | null };
+          const thread = conversationId ?? msgId;
+          if (kind === "request") expect(send(parent, kind, thread).ok).toBe(true);
+          const followup = card({ id: "follow", parent: parent.id, verb: "followup", text: "Review the appendix too" });
+          expect(send(followup, "inform")).toMatchObject({ ok: true, result: { conversationId: thread } });
+          expect(send(followup, "inform", "another-thread").ok).toBe(false);
+          expect(send(parent, "request", "another-thread").ok).toBe(true);
+          expect(send(followup, "inform", thread).ok).toBe(false);
+        } finally {
+          backend.close();
+        }
+      });
+    }
     test(`on the ${name} store`, async () => {
       const backend = make();
       const now = (): number => Math.floor(Date.now() / 1000);
