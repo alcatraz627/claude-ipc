@@ -1,4 +1,8 @@
+<p align="center"><img src="docs/banner.svg" alt="claude-ipc: messages between Claude Code sessions" width="720"></p>
+
 # claude-ipc
+
+## What is this?
 
 Cross-process messaging between independently-launched Claude Code sessions.
 Let the agent in your **frontend** terminal hand work to the agent in your
@@ -10,7 +14,7 @@ you manually copy-pasting context between them.
 > threading, retention/registry GC, and a single-binary deploy. Full `bun test`
 > suite green; proven by real cross-session handoffs.
 
-## Run it
+## Quick start
 ```
 bun install
 bun test                                   # the suite
@@ -66,6 +70,16 @@ A running `claude` can't be interrupted mid-turn. Delivery therefore rides a
 **ladder** by recipient state: native `--channels` push into a running session →
 a `UserPromptSubmit` hook injecting at the next turn → a `SessionStart` hook
 replaying a queue on resume → an on-demand `ipc_check` tool. See the docs.
+
+## By what you came to do
+
+| You want to | Go to |
+|---|---|
+| Send a message or answer one | `claude-ipc send`, `claude-ipc reply` (see Quick start) |
+| Make sure an inform gets answered | Asking, and making sure it gets answered, above |
+| Watch who is live and what is flowing | `claude-ipc -i` (dashboard) or `claude-ipc tail` (q quits) |
+| Understand delivery and identity | [`docs/03-architecture.md`](docs/03-architecture.md), [`docs/06-security-and-ops.md`](docs/06-security-and-ops.md) |
+| Change the code | `CLAUDE.md` for the standing constraints, then `bun test` |
 
 ## Documentation (read in order)
 

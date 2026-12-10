@@ -5,7 +5,9 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import type { Client } from "../src/client.ts";
 import { makeMessage, type Message, type RegistryEntry } from "../src/models.ts";
+import { fetchFabric } from "../src/tui/data.ts";
 import {
   actionsFor,
   copyFieldsForMessage,
@@ -18,8 +20,14 @@ import {
   sortRoster,
   trafficSparkline,
   groupRoster,
+  fabricState,
+  inboxEmptyText,
+  inboxFabricState,
+  inboxHeader,
   inboxLine,
+  logHeader,
   logLine,
+  rosterEmptyText,
   rosterFilterInvalid,
   inlineHead,
   lastMessageFor,
@@ -29,6 +37,7 @@ import {
   pendingStats,
   sanitizeBlock,
   sanitizeInline,
+  type FabricState,
 } from "../src/tui/model.ts";
 
 const peer = (over: Partial<RegistryEntry>): RegistryEntry => ({
@@ -487,5 +496,121 @@ describe("trafficSparkline", () => {
   });
   test("no traffic reads as a flat baseline, honestly zero", () => {
     expect(trafficSparkline([], 1000, 8)).toBe("▁".repeat(8));
+  });
+});
+
+describe("unknown reads as unknown, never a zero", () => {
+  const base = { count: 0, owedOnly: false, identityKnown: true, unreadable: false, fabric: "up" as FabricState };
+
+  test("the inbox header counts only what was actually read", () => {
+    expect(inboxHeader({ ...base, count: 3 })).toBe("inbox · 3 pending");
+    expect(inboxHeader({ ...base, count: 2, owedOnly: true })).toBe("inbox · 2 owed");
+    expect(inboxHeader({ ...base, identityKnown: false })).toBe("inbox · no identity");
+    expect(inboxHeader({ ...base, unreadable: true })).toBe("inbox · unreadable");
+    expect(inboxHeader({ ...base, fabric: "down", unreadable: true })).toBe("inbox · broker down");
+    expect(inboxHeader({ ...base, fabric: "loading" })).toBe("inbox · loading");
+  });
+
+  test("an empty inbox says why it is empty from the state, not a guess", () => {
+    const e = (o: Partial<typeof base>) => inboxEmptyText({ ...base, ...o });
+    expect(e({})).toBe("nothing pending. all caught up");
+    expect(e({ identityKnown: false })).toBe("read-only: @ to pick an identity");
+    expect(e({ unreadable: true })).toBe("unreadable · peek refused");
+    expect(e({ fabric: "down", unreadable: true })).toBe("broker down");
+    expect(e({ unreadable: true })).not.toContain("re-register");
+  });
+
+  test("an empty roster is 'broker down' when the broker is, not 'no peers'", () => {
+    const r = { filter: "", filterInvalid: false };
+    expect(rosterEmptyText({ ...r, fabric: "up" })).toBe("no peers registered yet");
+    expect(rosterEmptyText({ ...r, fabric: "down" })).toBe("broker down");
+    expect(rosterEmptyText({ ...r, fabric: "loading" })).toBe("loading");
+    expect(rosterEmptyText({ filter: "zz", filterInvalid: false, fabric: "up" })).toBe("nothing matches the filter");
+  });
+});
+
+describe("unknown reads as unknown, never a zero: second pass", () => {
+  const base = { count: 0, owedOnly: true, identityKnown: false, unreadable: false, fabric: "up" as FabricState };
+
+  test("owed-only with no identity does not claim that nothing is owed", () => {
+    expect(inboxEmptyText(base)).toBe("read-only: @ to pick an identity");
+    expect(inboxEmptyText({ ...base, identityKnown: true })).toBe("nothing owed. f shows everything");
+  });
+
+  test("a roster with only collapsed offline sessions is not an empty registry", () => {
+    const r = { filter: "", filterInvalid: false, fabric: "up" as FabricState };
+    expect(rosterEmptyText({ ...r, offlineHidden: 1 })).toBe("no active peers");
+    expect(rosterEmptyText({ ...r, offlineHidden: 0 })).toBe("no peers registered yet");
+  });
+
+  test("the fabric card counts nothing when the broker could not be read", () => {
+    const empty = { peers: [], peerInboxes: new Map(), projects: [], orphans: [], history: [] };
+    const rows = (s: { brokerUp: boolean; at: number }) =>
+      Object.fromEntries(fabricOverview({ ...empty, ...s }, undefined).rows.map((r) => [r.label, r.value]));
+    const down = rows({ brokerUp: false, at: 1700000000 });
+    for (const k of ["sessions", "pending", "projects", "orphans", "traffic"]) {
+      expect(down[k]).toContain("unknown");
+      expect(down[k]).not.toMatch(/^\d/);
+    }
+    expect(rows({ brokerUp: false, at: 0 }).sessions).toBe("loading");
+    expect(rows({ brokerUp: true, at: 1700000000 }).sessions).toMatch(/^0 /);
+  });
+
+  test("the pending row says unknown when every mailbox peek failed", () => {
+    const snap = {
+      brokerUp: true,
+      at: 1700000000,
+      peers: [peer({ alias: "a", sessionId: "sid-a" })],
+      peerInboxes: new Map<string, Message[] | null>([["a", null]]),
+      projects: [],
+      orphans: [],
+      history: [],
+    };
+    const pending = fabricOverview(snap, undefined).rows.find((r) => r.label === "pending")!;
+    expect(pending.value).toContain("unknown");
+    expect(pending.value).not.toMatch(/^\d/);
+    // no active peers means nothing was tried: a real zero
+    const none = fabricOverview({ ...snap, peers: [], peerInboxes: new Map() }, undefined).rows.find((r) => r.label === "pending")!;
+    expect(none.value).toMatch(/^0 unread/);
+  });
+
+  test("the LOG header says unknown when the history read failed", () => {
+    const h = { spark: "▁▂▃", count: 0, operator: false };
+    expect(logHeader({ ...h, unreadable: true })).toContain("unknown");
+    expect(logHeader({ ...h, unreadable: true })).not.toMatch(/0 messages|▁/);
+    expect(logHeader({ ...h, unreadable: false })).toContain("0 messages");
+  });
+});
+
+describe("the inbox belongs to the identity it was read for", () => {
+  test("a snapshot read for another identity words the inbox as loading", () => {
+    const snap = { brokerUp: true, at: 1700000000, forAlias: "alice" };
+    expect(inboxFabricState(snap, "alice")).toBe("up");
+    expect(inboxFabricState(snap, "bob")).toBe("loading");
+    expect(inboxFabricState(snap, undefined)).toBe("loading");
+    expect(inboxFabricState({ brokerUp: true, at: 1700000000 }, undefined)).toBe("up");
+    expect(inboxFabricState({ brokerUp: false, at: 0 }, "bob")).toBe("loading");
+  });
+
+  test("fetchFabric stamps the identity it read the inbox for", async () => {
+    const client = {
+      list: async () => ({ peers: [] }),
+      check: async () => ({ messages: [] }),
+      history: async () => ({ messages: [] }),
+      projects: async () => ({ projects: [] }),
+      orphans: async () => ({ orphans: [] }),
+    } as unknown as Client;
+    expect((await fetchFabric(client, "alice")).forAlias).toBe("alice");
+    expect((await fetchFabric(client, undefined)).forAlias).toBeUndefined();
+    const down = { list: async () => Promise.reject(new Error("down")) } as unknown as Client;
+    expect((await fetchFabric(down, "alice")).forAlias).toBe("alice");
+  });
+});
+
+describe("fabricState", () => {
+  test("down only after a pass actually ran, loading before the first", () => {
+    expect(fabricState({ brokerUp: false, at: 0 })).toBe("loading");
+    expect(fabricState({ brokerUp: false, at: 1700000000 })).toBe("down");
+    expect(fabricState({ brokerUp: true, at: 1700000000 })).toBe("up");
   });
 });

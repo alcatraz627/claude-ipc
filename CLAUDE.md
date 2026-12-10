@@ -48,6 +48,22 @@ these before review:
   idle-looking aliases and deletes their tokens; treat `not_registered` as
   "re-register me", not fatal.
 
+## Entry-point proof (owner ruling 2026-12-10, enforced)
+
+A claim that a screen, CLI verb, page or dashboard view works is true only
+when the BUILT thing was launched in the owner's real state, with nothing
+planted to make it pass. A test that seeds a token, row or fixture proves the
+code under that fixture, not what the owner will meet. So every report that
+says an entry point works carries a line:
+
+`Entry-point proof: <command run> · <state it ran in> · <captured output path>`
+
+or says `UNCONFIRMED: <entry path> not run`. A seat's claim relayed to the
+owner counts as the relayer's own. The Stop and SubagentStop hook in
+`.claude/settings.json` holds a reply that breaks this once. The case that set
+it: the owner view in `claude-ipc -i` was reported tested off a seeded token
+file while the real picker hid the `user` row.
+
 ## Verify
 
 `bun test` (full suite) · `bunx tsc --noEmit` · TUI changes: capture frames via

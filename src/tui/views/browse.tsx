@@ -8,7 +8,7 @@
 import { Box, ScrollBox, Text } from "ink-terminal";
 import type { Message } from "../../models.ts";
 import type { OrphanBox, ProjectBox } from "../data.ts";
-import { ageLabel, inlineHead, logLine, sanitizeBlock, sanitizeInline } from "../model.ts";
+import { ageLabel, inlineHead, logHeader, logLine, sanitizeBlock, sanitizeInline } from "../model.ts";
 import { kindColor, theme } from "../theme.ts";
 import { TextField } from "../widgets/TextField.tsx";
 
@@ -26,13 +26,13 @@ function Split({ list, detail }: { list: React.ReactNode; detail: React.ReactNod
 }
 
 /** A peeked mailbox rendered read-only — what's waiting, for whoever looks. */
-function MailPeek({ messages, nowS }: { messages: Message[] | null; nowS: number }) {
+export function MailPeek({ messages, nowS }: { messages: Message[] | null; nowS: number }) {
   if (messages === null) return <Text dim>couldn't read this mailbox</Text>;
   if (messages.length === 0) return <Text dim>empty</Text>;
   return (
     <ScrollBox flexGrow={1}>
       {messages.map((m) => (
-        <Box key={m.id} flexDirection="column" marginBottom={1}>
+        <Box key={m.id} flexDirection="column" marginBottom={1} flexShrink={0}>
           <Text wrap="truncate-end">
             <Text color={kindColor(m.kind, m.status)}>{m.kind}</Text>
             <Text dim>{` from ${sanitizeInline(m.fromAlias)} · ${ageLabel(m.ts, nowS)} ago · ${m.id}`}</Text>
@@ -210,7 +210,7 @@ export function LogView({
               placeholder="search bodies + routes (! = regex)"
             />
           )}
-          <Text dim>{`last 24h ${spark} · ${history.length} messages · bodies: ${operator ? "OPERATOR (all)" : "party-scoped"} (o toggles)`}</Text>
+          <Text dim>{logHeader({ spark, count: history.length, operator, unreadable })}</Text>
           <ScrollBox flexGrow={1}>
             {history.length === 0 && (
               <Text dim>{unreadable ? "history UNREADABLE: the read failed this pass" : "no traffic in the last 24h"}</Text>

@@ -6,7 +6,7 @@
 
 import { Box, ScrollBox, Text } from "ink-terminal";
 import type { Message } from "../../models.ts";
-import { actionsFor, inboxLine, messagePreview } from "../model.ts";
+import { actionsFor, inboxEmptyText, inboxHeader, inboxLine, messagePreview, type FabricState } from "../model.ts";
 import { kindColor, theme } from "../theme.ts";
 
 export interface InboxListProps {
@@ -16,6 +16,7 @@ export interface InboxListProps {
   focused: boolean;
   identityKnown: boolean;
   unreadable: boolean; // this pass's peek FAILED — empty must not read as caught-up
+  fabric: FabricState; // the broker itself: loading, down or up
   seen: ReadonlySet<string>; // session-local reading aid — display only, never consumes
   owedOnly: boolean;
   onSelect: (i: number) => void;
@@ -24,6 +25,13 @@ export interface InboxListProps {
 }
 
 export function InboxList(p: InboxListProps) {
+  const state = {
+    count: p.messages.length,
+    owedOnly: p.owedOnly,
+    identityKnown: p.identityKnown,
+    unreadable: p.unreadable,
+    fabric: p.fabric,
+  };
   return (
     <Box
       flexDirection="column"
@@ -33,19 +41,9 @@ export function InboxList(p: InboxListProps) {
       paddingX={1}
       onClick={p.onFocus}
     >
-      <Text dim>{`inbox — ${p.messages.length} ${p.owedOnly ? "owed (f = everything)" : "pending"}`}</Text>
+      <Text dim>{inboxHeader(state)}</Text>
       <ScrollBox ref={p.scrollRef as never} flexGrow={1}>
-        {p.messages.length === 0 && (
-          <Text dim>
-            {p.unreadable
-              ? "inbox UNREADABLE: the peek was refused this pass (pruned alias? re-register)"
-              : p.owedOnly
-                ? "nothing owed. f shows everything"
-                : p.identityKnown
-                  ? "nothing pending. all caught up"
-                  : "read-only: @ to pick an identity"}
-          </Text>
-        )}
+        {p.messages.length === 0 && <Text dim>{inboxEmptyText(state)}</Text>}
         {p.messages.map((m, i) => {
           const line = inboxLine(m, p.nowS);
           return (

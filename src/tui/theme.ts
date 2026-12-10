@@ -3,34 +3,24 @@
  * looks like, which glyphs mark message kinds.
  *
  * Semantic ANSI names only (`ansi:*`), never hex — the terminal's own palette
- * resolves them, so both dark and light themes look native. Glyphs mirror the
- * `tail` monitor's so the two surfaces read as one tool.
+ * resolves them, so both dark and light themes look native. Glyphs and colour
+ * names come from `glyphs.ts`, the same table the `tail` monitor draws from.
  */
 
 import type { Color } from "ink-terminal/core";
+import { kindColorName, STATUS_COLOR_NAME, STATUS_GLYPH, type PeerStatus } from "../glyphs.ts";
 
-export type PeerStatus = "live" | "idle" | "offline";
-
-// Glyphs must render in the common mono fonts (Menlo, SF Mono, JetBrains Mono);
-// U+25D0 ◐ was tofu outside the dev terminal, so idle is U+25E6 ◦.
-export const STATUS_GLYPH: Record<PeerStatus, string> = {
-  live: "●",
-  idle: "◦",
-  offline: "○",
-};
+export { STATUS_GLYPH, type PeerStatus };
 
 export const STATUS_COLOR: Record<PeerStatus, Color | undefined> = {
-  live: "ansi:green",
-  idle: "ansi:yellow",
+  live: STATUS_COLOR_NAME.live ? `ansi:${STATUS_COLOR_NAME.live}` : undefined,
+  idle: STATUS_COLOR_NAME.idle ? `ansi:${STATUS_COLOR_NAME.idle}` : undefined,
   offline: undefined, // rendered dim, not colored — the graveyard shouldn't compete
 };
 
 /** Message-kind accent, matching the `tail` monitor's coloring. */
 export function kindColor(kind: string, status?: string | null): Color {
-  if (kind === "query") return "ansi:cyan";
-  if (kind === "request") return "ansi:yellow";
-  if (kind === "response") return status === "error" ? "ansi:red" : "ansi:green";
-  return "ansi:white";
+  return `ansi:${kindColorName(kind, status)}`;
 }
 
 export const theme = {

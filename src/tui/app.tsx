@@ -27,6 +27,8 @@ import {
   copyFieldsForProject,
   deliveryLines,
   fabricOverview,
+  fabricState,
+  inboxFabricState,
   filterMessages,
   filterRoster,
   rosterFilterInvalid,
@@ -256,7 +258,10 @@ function App({ client }: { client: Client }) {
       )
     : null;
 
-  const inboxAll = [...snapshot.myInbox].sort((a, b) => b.ts - a.ts);
+  // a pass read for the previous identity holds that identity's mail: show none until this one's lands
+  const inboxState = inboxFabricState(snapshot, identity?.alias);
+  const myInbox = inboxState === "loading" ? [] : snapshot.myInbox;
+  const inboxAll = [...myInbox].sort((a, b) => b.ts - a.ts);
   const inbox = owedOnly ? inboxAll.filter((m) => m.kind === "query" || m.kind === "request") : inboxAll;
   void seenTick; // the Set is mutated in place; this state only exists to re-render
   const inboxSelClamped = Math.min(inboxSel, Math.max(0, inbox.length - 1));
@@ -358,7 +363,7 @@ function App({ client }: { client: Client }) {
       selected,
       identity?.alias,
       lastMessageFor(snapshot.history, aliases),
-      lastOpenAskFrom(snapshot.myInbox, aliases),
+      lastOpenAskFrom(myInbox, aliases),
     );
     setModal({ t: "copy", fields, sel: 0 });
   }
@@ -916,6 +921,8 @@ function App({ client }: { client: Client }) {
             focusedPane={focusedPane}
             identityKnown={identity !== null}
             inboxUnreadable={snapshot.unreadable.myInbox}
+            fabric={fabricState(snapshot)}
+            inboxFabric={inboxState}
             seen={seen}
             owedOnly={owedOnly}
             thread={threadFor}
@@ -936,6 +943,7 @@ function App({ client }: { client: Client }) {
                 focused
                 identityKnown={identity !== null}
                 unreadable={snapshot.unreadable.myInbox}
+                fabric={inboxState}
                 seen={seen}
                 owedOnly={owedOnly}
                 onSelect={setInboxSel}

@@ -51,10 +51,12 @@ describe("piped output drains completely", () => {
   // be. The bug is exactly two shapes: a bare process.exit(code) at the entry
   // (drops the unflushed write queue), or an out() that sends a large payload
   // through console.log (no flush handle). Assert the source has neither.
-  test("the entry point never hard-exits, and out() routes large payloads through a drainable write", () => {
+  test("the entry point hard-exits only for a live tail, and out() routes large payloads through a drainable write", () => {
     const src = readFileSync(join(import.meta.dir, "..", "src", "cli.ts"), "utf8");
     const tail = src.slice(src.indexOf("if (import.meta.main)"));
-    expect(tail).not.toMatch(/process\.exit\(code\)/); // the reintroduced-truncation shape
+    // the one hard exit allowed is a live tail's, and only after the flush was awaited
+    expect(tail).not.toMatch(/(?<!if \(endAfterRun\) )process\.exit\(code\)/); // the reintroduced-truncation shape
+    expect(tail).toContain("await stdoutDrain;\n    if (endAfterRun) process.exit(code);");
     expect(tail).toContain("stdoutDrain"); // the entry awaits the flush
     expect(src).toContain("process.stdout.write"); // out() has a real flush path for big payloads
   });

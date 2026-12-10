@@ -428,6 +428,7 @@ export function recipientOptions(rows: RosterRow[], cwd: string): { label: strin
 export function fabricOverview(
   snap: {
     brokerUp: boolean;
+    at?: number; // epoch seconds of the pass; 0 means none has landed yet
     peers: RegistryEntry[];
     peerInboxes: Map<string, Message[] | null>;
     projects: { pending: number }[];
@@ -450,17 +451,33 @@ export function fabricOverview(
   // sibling aliases share one box — the honest denominator is sessions, not aliases
   const peekedSids = new Set(snap.peers.filter((p) => peekedAliases.has(p.alias)).map((p) => p.sessionId));
   const un = snap.unreadable;
+  // peeks were tried (one per active peer) and every one failed: no mailbox was counted
+  const noneReadable = snap.peerInboxes.size > 0 && peekedSids.size === 0;
   const projPending = snap.projects.reduce((n, p) => n + p.pending, 0);
   const orphHeld = snap.orphans.reduce((n, o) => n + o.pending, 0);
+  // With no registry read there is nothing to count: every figure below would be a zero nobody read.
+  if (!snap.brokerUp) {
+    const loading = snap.at === 0;
+    const value = loading ? "loading" : "unknown · broker down";
+    return {
+      title: "fabric overview",
+      rows: [
+        { label: "broker", value: loading ? "loading" : "DOWN", accent: !loading },
+        ...["sessions", "pending", "projects", "orphans", "traffic"].map((label) => ({ label, value, accent: !loading })),
+      ],
+    };
+  }
   return {
     title: "fabric overview",
     rows: [
-      { label: "broker", value: snap.brokerUp ? "up" : "DOWN", accent: !snap.brokerUp },
+      { label: "broker", value: "up", accent: false },
       { label: "sessions", value: `${sessions.length} (${live} live · ${idle} idle · ${offline} offline)` },
       {
         label: "pending",
-        value: `${stats.unread} unread · ${stats.owed} owed  (across ${peekedSids.size} peeked session${peekedSids.size === 1 ? "" : "s"})`,
-        accent: stats.owed > 0,
+        value: noneReadable
+          ? "unknown · no mailbox could be read"
+          : `${stats.unread} unread · ${stats.owed} owed  (across ${peekedSids.size} peeked session${peekedSids.size === 1 ? "" : "s"})`,
+        accent: noneReadable || stats.owed > 0,
       },
       {
         label: "projects",
@@ -539,4 +556,87 @@ export function peerPreview(
     rows.push({ label: "", value: inlineHead(lastMsg.body, 200) });
   }
   return { title: row.alias, rows };
+}
+
+/** What the dashboard knows about the broker: not asked yet, unreachable, or answering. */
+export type FabricState = "loading" | "down" | "up";
+
+export interface InboxState {
+  count: number;
+  owedOnly: boolean;
+  identityKnown: boolean;
+  unreadable: boolean; // this pass's peek failed
+  fabric: FabricState;
+}
+
+/**
+ * The inbox pane's title. A count is printed only when it was actually read:
+ * no identity, an unreachable broker and a refused peek each say so, because
+ * "0 pending" over any of them is a number nobody counted.
+ */
+export function inboxHeader(s: InboxState): string {
+  if (s.fabric === "loading") return "inbox · loading";
+  if (s.fabric === "down") return "inbox · broker down";
+  if (!s.identityKnown) return "inbox · no identity";
+  if (s.unreadable) return "inbox · unreadable";
+  return `inbox · ${s.count} ${s.owedOnly ? "owed" : "pending"}`;
+}
+
+/**
+ * The LOG list's heading line. A failed history read says unknown: a "0 messages"
+ * and a flat sparkline over it would be a count nobody read.
+ */
+export function logHeader(s: { spark: string; count: number; operator: boolean; unreadable: boolean }): string {
+  const bodies = `bodies: ${s.operator ? "OPERATOR (all)" : "party-scoped"} (o toggles)`;
+  if (s.unreadable) return `last 24h unknown · ${bodies}`;
+  return `last 24h ${s.spark} · ${s.count} messages · ${bodies}`;
+}
+
+/** The inbox pane's empty-state row, chosen from the state that made it empty. */
+export function inboxEmptyText(s: InboxState): string {
+  if (s.fabric === "loading") return "loading";
+  if (s.fabric === "down") return "broker down";
+  if (s.unreadable) return "unreadable · peek refused";
+  // no identity means no mailbox was read, so neither "nothing owed" nor "caught up" is known
+  if (!s.identityKnown) return "read-only: @ to pick an identity";
+  if (s.owedOnly) return "nothing owed. f shows everything";
+  return "nothing pending. all caught up";
+}
+
+/**
+ * The roster's empty-state row; an unreachable broker is not an empty fabric,
+ * and offline sessions hidden behind the "+N offline" row are not an empty registry.
+ */
+export function rosterEmptyText(s: {
+  filter: string;
+  filterInvalid: boolean;
+  fabric: FabricState;
+  offlineHidden?: number;
+}): string {
+  if (s.fabric === "loading") return "loading";
+  if (s.fabric === "down") return "broker down";
+  if (s.filterInvalid) return "the !regex is invalid, so nothing is shown. fix the pattern (esc clears)";
+  if (s.filter) return "nothing matches the filter";
+  if (s.offlineHidden) return "no active peers";
+  return "no peers registered yet";
+}
+
+/** The broker's state as the screens should word it: `at` is 0 until the first pass lands. */
+export function fabricState(snap: { brokerUp: boolean; at: number }): FabricState {
+  if (snap.brokerUp) return "up";
+  return snap.at > 0 ? "down" : "loading";
+}
+
+/**
+ * The state to word the INBOX by. A snapshot read for another identity (the
+ * person just switched, the new pass has not landed) holds that identity's mail
+ * and says nothing about this one's, so the inbox reads "loading" until a pass
+ * for the current identity arrives.
+ */
+export function inboxFabricState(
+  snap: { brokerUp: boolean; at: number; forAlias?: string },
+  alias: string | undefined,
+): FabricState {
+  if (snap.at > 0 && snap.forAlias !== alias) return "loading";
+  return fabricState(snap);
 }

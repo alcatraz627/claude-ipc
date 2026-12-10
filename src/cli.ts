@@ -11,7 +11,7 @@ import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
 import { cardLines, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
 import { humanAge, type ContextPtr, type Grant, type RegistryEntry, type OwnerCard } from "./models.ts";
-import { monitorSnapshot } from "./monitor.ts";
+import { monitorSnapshot, runTail } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
 import { verifyOwnerCard, verifyRelayedCard } from "./ownerCard.ts";
 import { findOwnerQuote, latestOwnerTurn, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
@@ -1624,15 +1624,17 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
       }
       case "tail": {
         const opts = { operator: flags.operator === true || flags.all === true, asAlias: resolveSelfAlias() };
-        if (flags.once === true || flags.once === "true") {
+        // no terminal (a pipe, a redirect, cron) means one frame and out
+        const live = process.stdin.isTTY && process.stdout.isTTY;
+        if (flags.once === true || flags.once === "true" || !live) {
           out(await monitorSnapshot(client, opts));
           return 0;
         }
-        for (;;) {
-          process.stdout.write("\x1b[2J\x1b[H");
-          out(await monitorSnapshot(client, opts));
-          await new Promise((r) => setTimeout(r, 1000));
-        }
+        const code = await runTail(client, opts);
+        // A quit can leave a broker read pending, and its socket timer would hold
+        // the shell prompt. run() only returns; the entry block below ends the process.
+        endAfterRun = true;
+        return code;
       }
       default:
         out(USAGE);
@@ -1655,8 +1657,12 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
 /** The last big stdout write's flush promise — the exit path must outlive it. */
 let stdoutDrain: Promise<void> | null = null;
 
+/** Set by `tail`: a quit can leave a socket timer open, so the entry block exits for it. */
+let endAfterRun = false;
+
 if (import.meta.main) {
-  // exitCode + awaiting the big-write drain, never process.exit(): a hard exit
+  // exitCode + awaiting the big-write drain; the one process.exit() is a live
+  // tail's (it writes only small frames to a terminal). Elsewhere a hard exit
   // truncated piped output past ~64KB, and Bun's console channel can drop a
   // queued tail even at natural exit (nondeterministic — an earlier fix here
   // "verified" on one lucky run and was falsified on the next; see the pipe
@@ -1664,5 +1670,6 @@ if (import.meta.main) {
   run(Bun.argv.slice(2)).then(async (code) => {
     process.exitCode = code;
     if (stdoutDrain) await stdoutDrain;
+    if (endAfterRun) process.exit(code);
   });
 }

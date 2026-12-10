@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "python3 $HOME/.claude/scripts/hooks/entry-proof-stop.py" } ] }
+    ],
+    "SubagentStop": [
+      { "hooks": [ { "type": "command", "command": "python3 $HOME/.claude/scripts/hooks/entry-proof-stop.py" } ] }
+    ]
+  }
+}
