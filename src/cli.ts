@@ -245,7 +245,7 @@ function parseDuration(s: string): number | null {
 
 // Presence-only flags: never consume the following token as a value, so they can
 // sit anywhere on the line (e.g. `reply <id> --from x --partial <body...>`).
-const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply", "for-owner"]);
+const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply", "for-owner", "dry-run"]);
 
 interface Parsed {
   cmd: string;
@@ -308,7 +308,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   asks: ["all", "json"],
   orphans: ["project", "triage"],
   supersede: ["by", "from"],
-  prune: ["offline-for"],
+  prune: ["offline-for", "dry-run"],
   log: ["peer", "since", "operator", "all"],
   status: ["operator", "all"],
   show: ["operator", "all", "json"],
@@ -1210,6 +1210,15 @@ export async function run(
           console.error("prune: --offline-for must look like 30m, 2h, or 1d");
           return 2;
         }
+        // Name who goes before anyone goes; a dry run stops here.
+        const plan = (await client.prune(window, true)) as { wouldPrune: number; aliases: string[] };
+        const shown = plan.aliases.length > 12 ? `${plan.aliases.slice(0, 12).join(", ")}, +${plan.aliases.length - 12} more` : plan.aliases.join(", ");
+        if (flags["dry-run"] === true) {
+          if (plan.wouldPrune) console.error(`would drop ${plan.wouldPrune}: ${shown}`);
+          out(`would prune ${plan.wouldPrune} offline peer(s)`);
+          return 0;
+        }
+        if (plan.wouldPrune) console.error(`dropping ${plan.wouldPrune}: ${shown}`);
         out(`pruned ${(await client.prune(window)).pruned} offline peer(s)`);
         return 0;
       }

@@ -43,7 +43,8 @@ tmux new-session -d -s "$SESH" -x 120 -y 32
 tmux send-keys -t "$SESH" "cd $REPO && $CMD" C-m
 sleep "$SETTLE"
 if [ -n "$KEYS" ]; then
-  # shellcheck disable=SC2086 -- keys are deliberately word-split for tmux
+  # shellcheck disable=SC2086
+  # keys are deliberately word-split for tmux
   tmux send-keys -t "$SESH" $KEYS
   sleep 1
 fi

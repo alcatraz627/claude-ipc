@@ -195,6 +195,36 @@ describe("CLI verbs: show / owed / feedback", () => {
     expect(text).not.toContain("claude-ipc register");
   });
 
+  test("prune names who goes before anyone goes, and --dry-run changes nothing", async () => {
+    let now = 1000;
+    const backend2 = new MemoryBackend();
+    const registry2 = new Registry(backend2, () => now, { idleS: 300, offlineS: 1800 });
+    const router2 = new Router(backend2, registry2, () => now, () => `msg-q${++idn}`, null, () => {}, {}, false, null, 600, { checkPassword: async () => false });
+    const sock2 = tmpSock();
+    const broker2 = startBroker({ router: router2, socketPath: sock2 });
+    try {
+      const c = new Client(sock2);
+      const gone = uniq("cv-gone");
+      await c.register(gone, { sessionId: uniq("sid"), cwd: "/g" });
+      now += 4 * 3600;
+      const stillOnRoster = async () => ((await c.list()).peers as { alias: string }[]).some((p) => p.alias === gone);
+
+      expect(await run(["prune", "--offline-for", "1h", "--dry-run"], { socketPath: sock2 })).toBe(0);
+      expect(lines).toEqual(["would prune 1 offline peer(s)"]);
+      expect(errs.join("\n")).toBe(`would drop 1: ${gone}`);
+      expect(await stillOnRoster()).toBe(true);
+
+      lines = [];
+      errs = [];
+      expect(await run(["prune", "--offline-for", "1h"], { socketPath: sock2 })).toBe(0);
+      expect(errs.join("\n")).toBe(`dropping 1: ${gone}`);
+      expect(lines).toEqual(["pruned 1 offline peer(s)"]);
+      expect(await stillOnRoster()).toBe(false);
+    } finally {
+      broker2.stop();
+    }
+  });
+
   test("daemon stop keeps its supervisor note off stdout", async () => {
     const child = Bun.spawn(["sleep", "30"]);
     const dir = mkdtempSync(join(tmpdir(), "cv-pid-"));

@@ -1,10 +1,16 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ttyForPid } from "../src/badge.ts";
+import { COMMAND_FLAGS } from "../src/cli.ts";
+import { copyToClipboard } from "../src/tui/clipboard.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { BrokerError } from "../src/client.ts";
-import { Client } from "../src/client.ts";
+import { Client, writeToken } from "../src/client.ts";
 import { createTools } from "../src/tools.ts";
 
 const tmpSock = (): string => `/tmp/cipc-${process.pid}-${Math.random().toString(36).slice(2, 10)}.sock`;
@@ -157,5 +163,39 @@ describe("status + context pointer", () => {
     const s = await client.status(sent.msgId, "bob"); // addressed to bob, who holds a token
     expect(s.message.contextPtr.sessionId).toBe("sess-A");
     expect(s.message.contextPtr.cwd).toBe("/work/be");
+  });
+});
+
+describe("small tools that touch the system cannot wedge a screen or tear a file", () => {
+  test("a token is replaced whole: the old name is swapped by rename and no temp file is left", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cipc-tokw-"));
+    try {
+      writeToken(dir, "alice", "token-one");
+      const first = statSync(join(dir, "alice")).ino;
+      writeToken(dir, "alice", "token-two");
+      const second = statSync(join(dir, "alice"));
+      expect(readFileSync(join(dir, "alice"), "utf8")).toBe("token-two");
+      expect(second.ino).not.toBe(first); // a rename puts a new file under the name; an in-place write keeps the old one
+      expect(second.mode & 0o777).toBe(0o600);
+      expect(readdirSync(dir)).toEqual(["alice"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a clipboard tool that never ends is cut off, and ps likewise", async () => {
+    const started = Date.now();
+    expect(await copyToClipboard("x", { cmd: ["sh", "-c", "sleep 3"], timeoutMs: 200 })).toBe(false);
+    expect(ttyForPid(process.pid, { cmd: ["sh", "-c", "sleep 3", "ps"], timeoutMs: 200 })).toBeNull();
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  test("the zsh completion names every command and every flag the CLI accepts", () => {
+    const text = readFileSync(join(import.meta.dir, "..", "completions", "_claude-ipc"), "utf8");
+    expect(existsSync(join(import.meta.dir, "..", "completions", "_claude-ipc"))).toBe(true);
+    for (const [verb, flags] of Object.entries(COMMAND_FLAGS)) {
+      expect(text).toContain(`'${verb}:`);
+      for (const f of flags.filter((x) => x !== "body")) expect(text).toContain(`--${f}[`);
+    }
   });
 });

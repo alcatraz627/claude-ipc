@@ -345,8 +345,10 @@ export class Registry {
    * ephemeral sub-agents and headless runs that die without calling `leave`
    * pile up as dead entries. A peer with queued messages is kept (it's a live
    * mailbox awaiting its owner's return). Returns how many were removed.
+   *
+   * With `dryRun` nothing is changed: the count and `names` are what a real run would drop.
    */
-  pruneOffline(beforeTs: number): number {
+  pruneOffline(beforeTs: number, opts: { dryRun?: boolean; names?: string[] } = {}): number {
     let removed = 0;
     for (const [alias, e] of this.entries) {
       // services never heartbeat — looking dead is their normal state, so
@@ -367,22 +369,26 @@ export class Registry {
           if ((!cached || !candidates.includes(cached)) && candidates.includes(readFileSync(aliasFile, "utf8").trim())) {
             // Siblings with different legacy tokens must choose their own on reconnect.
             if (candidates.length !== 1) continue;
-            mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
-            copyFileSync(aliasFile, sessionFile, constants.COPYFILE_EXCL);
+            if (!opts.dryRun) {
+              mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+              copyFileSync(aliasFile, sessionFile, constants.COPYFILE_EXCL);
+            }
           }
         } catch {
           continue; // Keep the alias and its credential if the session copy cannot be secured.
         }
       }
+      opts.names?.push(alias);
+      removed++;
+      if (opts.dryRun) continue;
       this.entries.delete(alias);
       try {
         unlinkSync(aliasFile);
       } catch {
         // no token file (legacy/unregistered) — nothing to remove
       }
-      removed++;
     }
-    if (removed > 0) this.snapshot();
+    if (removed > 0 && !opts.dryRun) this.snapshot();
     return removed;
   }
 

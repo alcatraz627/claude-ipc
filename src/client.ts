@@ -6,7 +6,7 @@
  * single source of truth.
  */
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clearAliasEverywhere, clearAliasForSession } from "./aliasStore.ts";
 import { config } from "./config.ts";
@@ -34,9 +34,16 @@ function readToken(dir: string, alias: string): string | undefined {
   }
 }
 
-function writeToken(dir: string, alias: string, token: string): void {
+/**
+ * Save a token so a reader never sees half of one: write a private temp file beside it, then rename
+ * it over the old name. A crash between the two leaves the old token whole.
+ */
+export function writeToken(dir: string, alias: string, token: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(tokenFile(dir, alias), token, { mode: 0o600 });
+  const file = tokenFile(dir, alias);
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, token, { mode: 0o600 });
+  renameSync(tmp, file);
 }
 
 /**
@@ -400,8 +407,8 @@ export class Client {
   grants(): Promise<any> {
     return this.call("grants", {});
   }
-  prune(offlineForS?: number): Promise<any> {
-    return this.call("prune", { offlineForS });
+  prune(offlineForS?: number, dryRun?: boolean): Promise<any> {
+    return this.call("prune", { offlineForS, ...(dryRun ? { dryRun: true } : {}) });
   }
   reply(args: {
     from: string;

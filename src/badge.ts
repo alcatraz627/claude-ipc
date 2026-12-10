@@ -65,9 +65,11 @@ export function badgeTitle(alias: string, count: number): string {
 }
 
 /** Best-effort: the controlling tty of a process id, as /dev/ttysNNN, or null. */
-export function ttyForPid(pid: number): string | null {
+export function ttyForPid(pid: number, opts: { cmd?: string[]; timeoutMs?: number } = {}): string | null {
   try {
-    const out = Bun.spawnSync(["ps", "-o", "tty=", "-p", String(pid)]).stdout.toString().trim();
+    // an absolute path, so a ps earlier on PATH is never the one that runs, and a deadline so a stuck one cannot hold the broker
+    const cmd = opts.cmd ?? ["/bin/ps", "-o", "tty=", "-p"];
+    const out = Bun.spawnSync([...cmd, String(pid)], { timeout: opts.timeoutMs ?? 2000 }).stdout.toString().trim();
     return out && out !== "??" ? `/dev/${out}` : null;
   } catch {
     return null;

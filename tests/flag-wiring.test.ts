@@ -182,7 +182,15 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     await cli(["orphans", "--project", "/m"]);
     expect(captured("orphans")[0]).toMatchObject({ project: "/m" });
     await cli(["prune", "--offline-for", "2h"]);
-    expect(captured("prune")[0]).toMatchObject({ offlineForS: 7200 });
+    // the plan call comes first (dryRun), then the real one; neither is skipped
+    expect(captured("prune")[0]).toMatchObject({ offlineForS: 7200, dryRun: true });
+    expect(captured("prune")[1]).toMatchObject({ offlineForS: 7200 });
+    expect(captured("prune")[1]).not.toHaveProperty("dryRun");
+    seen = [];
+    await cli(["prune", "--dry-run"]);
+    expect(captured("prune").length).toBe(1);
+    expect(captured("prune")[0]).toMatchObject({ dryRun: true });
+    seen = [];
     await cli(["log", "--peer", "peer", "--since", "5", "--operator"]);
     expect(captured("history")[0]).toMatchObject({ peer: "peer", since: 5, operator: true });
     seen = [];
