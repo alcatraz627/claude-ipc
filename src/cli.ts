@@ -245,7 +245,7 @@ function parseDuration(s: string): number | null {
 
 // Presence-only flags: never consume the following token as a value, so they can
 // sit anywhere on the line (e.g. `reply <id> --from x --partial <body...>`).
-const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply", "for-owner", "dry-run"]);
+const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply", "for-owner", "dry-run", "yes"]);
 
 interface Parsed {
   cmd: string;
@@ -266,23 +266,27 @@ function parse(argv: string[]): Parsed {
   let literal = false;
   for (let i = 1; i < argv.length; i++) {
     const t = argv[i] as string;
-    // After a bare `--` every word is body text, even one that starts with a dash.
+    // Once a positional word has started, every later word is body or query text, even one that starts
+    // with a dash; only a bare single-dash word BEFORE any positional is an option this CLI lacks.
     if (literal) {
       positional.push(t);
     } else if (t === "--") {
       literal = true;
-    } else if (t === "-h" || t === "--help") {
+    } else if (t === "--help" || (t === "-h" && argv.length === 2)) {
+      // `-h` is help only as the sole word after the command; anywhere else it is text a person typed
       help = true;
     } else if (t.startsWith("--")) {
       const key = t.slice(2);
       const next = argv[i + 1];
-      if (!BOOLEAN_FLAGS.has(key) && next !== undefined && !next.startsWith("--") && next !== "-h") {
+      if (!BOOLEAN_FLAGS.has(key) && next !== undefined && !next.startsWith("--")) {
         flags[key] = next;
         i++;
       } else {
         flags[key] = true;
       }
-    } else if (/^-[^-]/.test(t)) {
+    } else if (t === "-y" && cmd === "compose") {
+      flags.yes = true;
+    } else if (positional.length === 0 && t !== "-h" && /^-[^\s-]\S*$/.test(t)) {
       badOptions.push(t);
     } else {
       positional.push(t);
@@ -323,7 +327,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   grant: ["project"],
   revoke: ["project"],
   grants: ["json"],
-  compose: ["from"],
+  compose: ["from", "yes"],
   peers: ["by-session"],
   who: ["json"],
   projects: [],
@@ -406,6 +410,30 @@ export function withinOneEdit(a: string, b: string): boolean {
 
 class OwnerPromptError extends Error {}
 
+/** Where `compose` reads its answers: a terminal or piped input, with questions written to stderr. */
+export interface LineReader {
+  ask(question: string): Promise<string | null>;
+  /** Stop reading and give the terminal back; safe to call twice. */
+  close(): void;
+  /** A person is typing (a terminal), as opposed to piped answers. */
+  interactive: boolean;
+}
+
+function stdinReader(): LineReader {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  let closed = false;
+  rl.once("close", () => void (closed = true));
+  return {
+    interactive: Boolean(process.stdin.isTTY),
+    ask: (q) => new Promise((resolve) => {
+      if (closed) return resolve(null);
+      rl.once("close", () => resolve(null));
+      rl.question(q, resolve);
+    }),
+    close: () => rl.close(),
+  };
+}
+
 /** A failure as `what failed · try: <command>`: the broker's words without its error code, and a next step. */
 function failureLine(e: unknown, cmd: string): string {
   const text = e instanceof BrokerError ? e.detail : e instanceof Error ? e.message : String(e);
@@ -416,7 +444,7 @@ function failureLine(e: unknown, cmd: string): string {
 
 export async function run(
   argv: string[],
-  opts: { socketPath?: string; askPassword?: () => Promise<string | null>; ask?: (question: string) => Promise<string | null> } = {},
+  opts: { socketPath?: string; askPassword?: () => Promise<string | null>; reader?: LineReader } = {},
 ): Promise<number> {
   const { cmd, positional, flags, help, badOptions } = parse(argv);
   const client = new Client(opts.socketPath ?? config.socketPath);
@@ -1211,16 +1239,28 @@ export async function run(
           console.error("prune: --offline-for must look like 30m, 2h, or 1d");
           return 2;
         }
-        // Name who goes before anyone goes; a dry run stops here.
+        // A window nothing can meet: a broker that ignores dryRun deletes nothing on this probe, and one that
+        // honours it says so. That is how an older broker is told apart without risking a real prune.
+        const canPlan = ((await client.prune(1e12, true)) as { dryRun?: boolean }).dryRun === true;
+        const dry = flags["dry-run"] === true;
+        if (!canPlan) {
+          if (dry) {
+            console.error("this broker predates --dry-run · restart it: claude-ipc daemon start");
+            return 2;
+          }
+          out(`pruned ${(await client.prune(window)).pruned} offline peer(s)`);
+          return 0;
+        }
+        // Name who goes before anyone goes; a dry run stops here, and a real one drops exactly these names.
         const plan = (await client.prune(window, true)) as { wouldPrune: number; aliases: string[] };
         const shown = plan.aliases.length > 12 ? `${plan.aliases.slice(0, 12).join(", ")}, +${plan.aliases.length - 12} more` : plan.aliases.join(", ");
-        if (flags["dry-run"] === true) {
+        if (dry) {
           if (plan.wouldPrune) console.error(`would drop ${plan.wouldPrune}: ${shown}`);
           out(`would prune ${plan.wouldPrune} offline peer(s)`);
           return 0;
         }
         if (plan.wouldPrune) console.error(`dropping ${plan.wouldPrune}: ${shown}`);
-        out(`pruned ${(await client.prune(window)).pruned} offline peer(s)`);
+        out(`pruned ${plan.aliases.length ? (await client.prune(window, false, plan.aliases)).pruned : 0} offline peer(s)`);
         return 0;
       }
       case "log": {
@@ -1578,10 +1618,6 @@ export async function run(
           console.error("no sender · claude-ipc compose --from <alias>");
           return 2;
         }
-        if (!opts.ask && !process.stdin.isTTY) {
-          console.error('no terminal · claude-ipc send --to <alias> "<message>"');
-          return 2;
-        }
         const peers = (await client.list()).peers as { alias: string; cwd: string; status: string }[];
         const live = peers.filter((p) => p.status !== "offline");
         if (live.length === 0) {
@@ -1589,40 +1625,40 @@ export async function run(
           return 0;
         }
         // Every prompt and the list go to stderr: stdout stays the send result, so a redirect holds only that.
-        const asker = opts.ask ? null : createInterface({ input: process.stdin, output: process.stderr });
-        const ask = (q: string): Promise<string | null> =>
-          opts.ask ? opts.ask(q) : new Promise((resolve) => {
-            asker!.once("close", () => resolve(null));
-            asker!.question(q, resolve);
-          });
+        const reader = opts.reader ?? stdinReader();
         try {
           console.error("live peers");
           live.forEach((p, i) => console.error(`  [${i + 1}] ${p.alias}  (${p.cwd})`));
-          const target = live[Number(await ask("to #: ")) - 1];
+          const target = live[Number(await reader.ask("to #: ")) - 1];
           if (!target) {
             console.error("no such peer · nothing sent");
             return 2;
           }
-          const kindAnswer = ((await ask("kind inform|query|request [inform]: ")) ?? "").trim() || "inform";
+          const kindAnswer = ((await reader.ask("kind inform|query|request [inform]: ")) ?? "").trim() || "inform";
           if (kindAnswer !== "inform" && kindAnswer !== "query" && kindAnswer !== "request") {
             console.error(`kind ${kindAnswer} is not inform, query or request · nothing sent`);
             return 2;
           }
-          const body = ((await ask("note: ")) ?? "").trim();
+          const body = ((await reader.ask("note: ")) ?? "").trim();
           if (!body) {
             console.error("note empty · nothing sent");
             return 2;
           }
           console.error(`${cfrom} → ${target.alias} · ${kindAnswer}\n${body}`);
-          const yes = ((await ask("send? [y/N]: ")) ?? "").trim().toLowerCase();
-          if (yes !== "y" && yes !== "yes") {
-            console.error("not sent");
-            return 1;
+          // A person at a terminal confirms; piped input and -y send, so a driver that feeds the three answers still works.
+          if (reader.interactive && flags.yes !== true) {
+            const yes = ((await reader.ask("send? [y/N]: ")) ?? "").trim().toLowerCase();
+            if (yes !== "y" && yes !== "yes") {
+              console.error("not sent");
+              return 1;
+            }
           }
+          // The input reader echoes; the owner's password prompt must not share the terminal with it.
+          reader.close();
           out(await client.send({ from: cfrom, to: target.alias, kind: kindAnswer, body, contextPtr: ownerTerminalStamp(cfrom) }));
           return 0;
         } finally {
-          asker?.close();
+          reader.close();
         }
       }
       case "-i":

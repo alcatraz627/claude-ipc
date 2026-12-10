@@ -773,7 +773,7 @@ export class Router {
       if (isProjectAddress(addr)) continue; // project mail is not orphaned — it waits by design
       const e = entries.get(addr);
       if (e && e.status !== "offline") continue; // owner can still wake — not an orphan
-      if (e?.service) continue; // a service never heartbeats, so "dead session" is always false for it
+      if (e?.service && e.lastSeen !== 0) continue; // a service never heartbeats, so it is not a dead session; one that was released (lastSeen 0) is
       if (dir && (!e?.cwd || !withinProject(e.cwd, dir))) continue;
       const msgs = this.backend.pending(addr);
       const row: (typeof out)[number] = {
@@ -1530,7 +1530,7 @@ export class Router {
       if (isProjectAddress(addr)) continue;
       const e = this.registry.get(addr);
       if (e && e.status !== "offline") continue;
-      if (e?.service) continue; // same as the orphans verb: a service is not a dead session
+      if (e?.service && e.lastSeen !== 0) continue; // same as the orphans verb
       const msgs = this.backend.pending(addr);
       const chase = msgs.filter((m) => m.fromAlias === "ipc").length;
       orphans.push({
@@ -1554,10 +1554,10 @@ export class Router {
 
   /** Drop offline peers idle past a window — clears the dead-session graveyard. */
   private prune(req: Request): Response {
-    const a = req.args as { offlineForS?: number; dryRun?: boolean };
+    const a = req.args as { offlineForS?: number; dryRun?: boolean; only?: string[] };
     const window = a.offlineForS ?? 24 * 3600;
     const aliases: string[] = [];
-    const n = this.registry.pruneOffline(this.now() - window, { dryRun: a.dryRun === true, names: aliases });
+    const n = this.registry.pruneOffline(this.now() - window, { dryRun: a.dryRun === true, names: aliases, only: Array.isArray(a.only) ? a.only : undefined });
     return ok(a.dryRun === true ? { pruned: 0, wouldPrune: n, aliases, dryRun: true } : { pruned: n, aliases });
   }
 

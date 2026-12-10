@@ -407,8 +407,8 @@ export class Client {
   grants(): Promise<any> {
     return this.call("grants", {});
   }
-  prune(offlineForS?: number, dryRun?: boolean): Promise<any> {
-    return this.call("prune", { offlineForS, ...(dryRun ? { dryRun: true } : {}) });
+  prune(offlineForS?: number, dryRun?: boolean, only?: string[]): Promise<any> {
+    return this.call("prune", { offlineForS, ...(dryRun ? { dryRun: true } : {}), ...(only ? { only } : {}) });
   }
   reply(args: {
     from: string;

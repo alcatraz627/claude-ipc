@@ -336,10 +336,13 @@ export const VERBS: VerbHelp[] = [
   {
     name: "compose",
     summary: "guided send: pick a live peer, then a note",
-    usage: [`claude-ipc compose [--from <alias>]`],
-    flags: [["--from <alias>", "sender; default is this session's alias"]],
-    examples: [`claude-ipc compose`, `claude-ipc compose --from user`],
-    notes: ["Prompts on stderr, shows what it will send and asks y/n first. Needs a terminal."],
+    usage: [`claude-ipc compose [--from <alias>] [--yes]`],
+    flags: [
+      ["--from <alias>", "sender; default is this session's alias"],
+      ["--yes", "send without the y/N question (also -y); piped input never asks"],
+    ],
+    examples: [`claude-ipc compose`, `claude-ipc compose --from user --yes`],
+    notes: ["Prompts on stderr, shows what it will send and asks y/N first. Answers can be piped in."],
   },
   {
     name: "daemon",

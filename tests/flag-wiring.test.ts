@@ -182,14 +182,13 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     await cli(["orphans", "--project", "/m"]);
     expect(captured("orphans")[0]).toMatchObject({ project: "/m" });
     await cli(["prune", "--offline-for", "2h"]);
-    // the plan call comes first (dryRun), then the real one; neither is skipped
-    expect(captured("prune")[0]).toMatchObject({ offlineForS: 7200, dryRun: true });
-    expect(captured("prune")[1]).toMatchObject({ offlineForS: 7200 });
-    expect(captured("prune")[1]).not.toHaveProperty("dryRun");
+    // a probe no alias can meet, then the plan, then the real call naming exactly who the plan listed
+    expect(captured("prune")[0]).toMatchObject({ dryRun: true });
+    expect(captured("prune")[1]).toMatchObject({ offlineForS: 7200, dryRun: true });
     seen = [];
     await cli(["prune", "--dry-run"]);
-    expect(captured("prune").length).toBe(1);
-    expect(captured("prune")[0]).toMatchObject({ dryRun: true });
+    expect(captured("prune").length).toBe(2); // probe and plan; nothing real
+    expect(captured("prune").every((r) => r.dryRun === true)).toBe(true);
     seen = [];
     await cli(["log", "--peer", "peer", "--since", "5", "--operator"]);
     expect(captured("history")[0]).toMatchObject({ peer: "peer", since: 5, operator: true });
@@ -323,25 +322,41 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     expect(captured("history")[0]).toMatchObject({ operator: true });
   });
 
-  test("a single-dash word is a flag, never body text: -h helps, -x is refused, and -- opens the body", async () => {
-    // -h after a verb prints that verb's page and sends nothing
-    expect(await cli(["send", "--to", "peer", "--from", "me", "-h"])).toBe(0);
-    expect(captured("send").length).toBe(0);
+  test("a bare leading single-dash word is refused; once a body or query has started, dashes are text", async () => {
+    // -h as the only word after the command is help, and sends nothing
     expect(await cli(["feedback", "-h"])).toBe(0);
     expect(captured("send").length).toBe(0);
-    // an unknown single-dash word stops the command before anything is read or sent
-    for (const argv of [["send", "--to", "peer", "--from", "me", "-x", "hi"], ["who", "-x"], ["peers", "-x"], ["reply", "msg-1", "--from", "me", "-q", "ok"]]) {
+    // an unknown single-dash word before any positional stops the command before anything is read or sent
+    for (const argv of [["send", "--to", "peer", "--from", "me", "-x", "hi"], ["who", "-x"], ["peers", "-x"], ["reply", "-q", "msg-1", "ok"]]) {
       errs = [];
       seen = [];
       expect(await cli(argv)).toBe(2);
       expect(errs.join("\n")).toContain(`unknown option: -${argv.includes("-q") ? "q" : "x"}`);
       expect(seen.length).toBe(0);
     }
-    // a body that starts with a dash goes after a bare --
+    // a quoted body that starts with a Markdown bullet is a body, as it always was
+    seen = [];
+    await cli(["send", "--to", "peer", "--from", "me", "- deploy complete"]);
+    expect(captured("send")[0]).toMatchObject({ body: "- deploy complete" });
+    // dashes after the body has started stay in it
+    seen = [];
+    await cli(["send", "--to", "peer", "--from", "me", "hello", "-x", "-h"]);
+    expect(captured("send")[0]).toMatchObject({ body: "hello -x -h" });
+    // a bare -h body is a value, not help
+    seen = [];
+    await cli(["send", "--to", "peer", "--from", "me", "-h"]);
+    expect(captured("send")[0]).toMatchObject({ body: "-h" });
+    // so is a -h query, and --json output is never replaced by help
+    seen = [];
+    errs = [];
+    await cli(["who", "-h", "--json"]);
+    expect(seen.some((r) => r.op === "list")).toBe(true);
+    expect(errs.join("\n")).not.toContain("USAGE");
+    // a bare -- opens the body
     seen = [];
     await cli(["send", "--to", "peer", "--from", "me", "--", "-x", "is", "the", "flag"]);
     expect(captured("send")[0]).toMatchObject({ to: "peer", body: "-x is the flag" });
-    // a lone - is still a value (stdin for --body-file) and a negative number is still a value
+    // a flag value that starts with a dash is still its value
     seen = [];
     await cli(["log", "--since", "-5"]);
     expect(captured("history")[0]).toMatchObject({ since: -5 });

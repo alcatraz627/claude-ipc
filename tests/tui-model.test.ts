@@ -647,6 +647,13 @@ describe("the key legend and the dispatcher agree", () => {
     expect([...listed].filter((c) => !bound.has(c)).sort()).toEqual([]);
   });
 
+  test("the accept panel accepts the request it shows, by id, not whatever row is selected after a refresh", () => {
+    // read from source: the App component is not rendered headless here
+    const block = source.slice(source.indexOf('modal.t === "accept") {'), source.indexOf('modal.t === "quit") {'));
+    expect(block).toContain('runAction("accept", modal.msg)');
+    expect(source).toContain("acceptMsg(client, alias, target.id)");
+  });
+
   test("the footer hints name keys the legend lists", () => {
     const labels = KEY_ROWS.map((r) => r.label).join(" ");
     for (const [key] of Object.values(FOOTER_HINTS).flat()) {

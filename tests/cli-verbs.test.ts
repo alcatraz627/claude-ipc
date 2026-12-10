@@ -12,6 +12,7 @@ import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { Client } from "../src/client.ts";
+import type { Request } from "../src/protocol.ts";
 import { run } from "../src/cli.ts";
 import { config } from "../src/config.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
@@ -196,6 +197,68 @@ describe("CLI verbs: show / owed / feedback", () => {
     expect(text.match(/try:/g)).toBeNull(); // the broker already named the next command, so no second one is added
   });
 
+  test("prune on a broker that predates dry-run never previews by deleting, and refuses --dry-run", async () => {
+    let now = 1000;
+    const backend2 = new MemoryBackend();
+    const registry2 = new Registry(backend2, () => now, { idleS: 300, offlineS: 1800 });
+    const real = new Router(backend2, registry2, () => now, () => `msg-o${++idn}`, null, () => {}, {}, false, null, 600, { checkPassword: async () => false });
+    // an older broker reads only offlineForS: dryRun and only are ignored
+    const old = { handle: (req: Request) => {
+      if (req.op === "prune") req = { ...req, args: { offlineForS: (req.args as { offlineForS?: number }).offlineForS } } as Request;
+      return real.handle(req);
+    }, unlockOwner: (req: Request) => real.unlockOwner(req) } as unknown as Router;
+    const sock2 = tmpSock();
+    const broker2 = startBroker({ router: old, socketPath: sock2 });
+    try {
+      const c = new Client(sock2);
+      const gone = uniq("cv-oldgone");
+      await c.register(gone, { sessionId: uniq("sid"), cwd: "/g" });
+      now += 4 * 3600;
+      const onRoster = async () => ((await c.list()).peers as { alias: string }[]).some((p) => p.alias === gone);
+      expect(await run(["prune", "--offline-for", "1h", "--dry-run"], { socketPath: sock2 })).toBe(2);
+      expect(errs.join("\n")).toContain("predates --dry-run");
+      expect(await onRoster()).toBe(true); // the refused preview deleted nothing
+      lines = [];
+      expect(await run(["prune", "--offline-for", "1h"], { socketPath: sock2 })).toBe(0);
+      expect(lines).toEqual(["pruned 1 offline peer(s)"]);
+      expect(await onRoster()).toBe(false);
+    } finally {
+      broker2.stop();
+    }
+  });
+
+  test("prune drops exactly the names it printed, even if another alias goes idle in between", async () => {
+    let now = 1000;
+    const backend2 = new MemoryBackend();
+    const registry2 = new Registry(backend2, () => now, { idleS: 300, offlineS: 1800 });
+    const real = new Router(backend2, registry2, () => now, () => `msg-e${++idn}`, null, () => {}, {}, false, null, 600, { checkPassword: async () => false });
+    // after the preview is answered, time passes and a second alias becomes eligible
+    const spy = { handle: (req: Request) => {
+      const res = real.handle(req);
+      const a = req.args as { dryRun?: boolean; offlineForS?: number };
+      if (req.op === "prune" && a.dryRun && a.offlineForS === 3600) now += 4 * 3600;
+      return res;
+    }, unlockOwner: (req: Request) => real.unlockOwner(req) } as unknown as Router;
+    const sock2 = tmpSock();
+    const broker2 = startBroker({ router: spy, socketPath: sock2 });
+    try {
+      const c = new Client(sock2);
+      const first = uniq("cv-first");
+      const second = uniq("cv-second");
+      await c.register(first, { sessionId: uniq("sid"), cwd: "/f" });
+      now += 4 * 3600;
+      await c.register(second, { sessionId: uniq("sid"), cwd: "/s" });
+      expect(await run(["prune", "--offline-for", "1h"], { socketPath: sock2 })).toBe(0);
+      expect(errs.join("\n")).toBe(`dropping 1: ${first}`);
+      expect(lines).toEqual(["pruned 1 offline peer(s)"]);
+      const roster = ((await c.list()).peers as { alias: string }[]).map((p) => p.alias);
+      expect(roster).toContain(second); // eligible by the time the delete ran, but never printed
+      expect(roster).not.toContain(first);
+    } finally {
+      broker2.stop();
+    }
+  });
+
   test("prune names who goes before anyone goes, and --dry-run changes nothing", async () => {
     let now = 1000;
     const backend2 = new MemoryBackend();
@@ -281,11 +344,15 @@ describe("CLI verbs: show / owed / feedback", () => {
     await c.register(peer, { sessionId: uniq("sid"), cwd: "/p" });
     const answers = (a: string[]) => async () => a.shift() ?? null;
     const asked: string[] = [];
-    const script = (a: string[]) => {
+    const script = (a: string[], interactive = true) => {
       const next = answers(a);
-      return async (q: string) => {
-        asked.push(q);
-        return next();
+      return {
+        interactive,
+        close: () => {},
+        ask: async (q: string) => {
+          asked.push(q);
+          return next();
+        },
       };
     };
     // the numbering follows the live list the CLI prints
@@ -294,13 +361,13 @@ describe("CLI verbs: show / owed / feedback", () => {
     expect(pick).not.toBe("0");
 
     // an empty note is refused before the confirm, and nothing is sent
-    expect(await run(["compose", "--from", me], { socketPath: sock, ask: script([pick, "", ""]) })).toBe(2);
+    expect(await run(["compose", "--from", me], { socketPath: sock, reader: script([pick, "", ""]) })).toBe(2);
     expect(errs.join("\n")).toContain("note empty · nothing sent");
     expect((await c.count(peer)).count).toBe(0);
 
     // a no at the confirm sends nothing
     errs = [];
-    expect(await run(["compose", "--from", me], { socketPath: sock, ask: script([pick, "query", "which port?", "n"]) })).toBe(1);
+    expect(await run(["compose", "--from", me], { socketPath: sock, reader: script([pick, "query", "which port?", "n"]) })).toBe(1);
     expect(errs.join("\n")).toContain("not sent");
     expect((await c.count(peer)).count).toBe(0);
 
@@ -308,13 +375,65 @@ describe("CLI verbs: show / owed / feedback", () => {
     errs = [];
     lines = [];
     asked.length = 0;
-    expect(await run(["compose", "--from", me], { socketPath: sock, ask: script([pick, "", "the build is green", "y"]) })).toBe(0);
+    expect(await run(["compose", "--from", me], { socketPath: sock, reader: script([pick, "", "the build is green", "y"]) })).toBe(0);
     expect(asked).toEqual(["to #: ", "kind inform|query|request [inform]: ", "note: ", "send? [y/N]: "]);
     expect(errs.join("\n")).toContain(`${me} → ${peer} · inform\nthe build is green`);
     expect(errs.join("\n")).toContain(`[${pick}] ${peer}`);
     expect(lines.join("\n")).toContain("msgId");
     expect(lines.join("\n")).not.toContain("live peers");
     expect((await c.count(peer)).count).toBe(1);
+  });
+
+  test("compose sends without a confirm when input is piped or -y is given, so a driver feeding three answers still works", async () => {
+    const c = new Client(sock);
+    const me = uniq("cv-py");
+    const peer = uniq("cv-pp");
+    await c.register(me, { sessionId: uniq("sid"), cwd: "/me" });
+    await c.register(peer, { sessionId: uniq("sid"), cwd: "/p" });
+    const live = (await c.list()).peers.filter((p: { status: string }) => p.status !== "offline").map((p: { alias: string }) => p.alias);
+    const pick = String(live.indexOf(peer) + 1);
+    const feed = (interactive: boolean) => {
+      const asked: string[] = [];
+      const a = [pick, "", "driven send"];
+      return { asked, reader: { interactive, close: () => {}, ask: async (q: string) => (asked.push(q), a.shift() ?? null) } };
+    };
+    const piped = feed(false);
+    expect(await run(["compose", "--from", me], { socketPath: sock, reader: piped.reader })).toBe(0);
+    expect(piped.asked).not.toContain("send? [y/N]: ");
+    expect((await c.count(peer)).count).toBe(1);
+    const yes = feed(true);
+    expect(await run(["compose", "--from", me, "-y"], { socketPath: sock, reader: yes.reader })).toBe(0);
+    expect(yes.asked).not.toContain("send? [y/N]: ");
+    expect((await c.count(peer)).count).toBe(2);
+  });
+
+  test("compose gives the terminal back before it asks for the owner's password", async () => {
+    const saved = [process.env.CLAUDE_CODE_SESSION_ID, process.env.CLAUDECODE, process.env.CLAUDE_IPC_ALIAS];
+    delete process.env.CLAUDE_CODE_SESSION_ID;
+    delete process.env.CLAUDECODE;
+    try {
+      const c = new Client(sock);
+      await c.unlockOwner("owner-pw");
+      await c.register("user", { sessionId: "svc:user", cwd: "/", service: true });
+      const peer = uniq("cv-op");
+      await c.register(peer, { sessionId: uniq("sid"), cwd: "/p" });
+      const live = (await c.list()).peers.filter((p: { status: string }) => p.status !== "offline").map((p: { alias: string }) => p.alias);
+      const a = [String(live.indexOf(peer) + 1), "", "for the record", "y"];
+      let open = true;
+      let openAtPrompt = null as boolean | null;
+      const reader = { interactive: true, close: () => void (open = false), ask: async () => a.shift() ?? null };
+      const askPassword = async () => {
+        openAtPrompt = open;
+        return "owner-pw";
+      };
+      expect(await run(["compose", "--from", "user"], { socketPath: sock, reader, askPassword })).toBe(0);
+      expect(openAtPrompt).toBe(false); // an echoing reader on the terminal would show the password as it is typed
+    } finally {
+      ["CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CLAUDE_IPC_ALIAS"].forEach((key, i) => {
+        if (saved[i] === undefined) delete process.env[key];
+        else process.env[key] = saved[i];
+      });
+    }
   });
 
   test("compose from a bare shell names the one fix", async () => {

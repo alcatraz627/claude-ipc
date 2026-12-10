@@ -447,14 +447,15 @@ function App({ client }: { client: Client }) {
     setModal({ t, msg: selectedMsg, value: "" });
   }
 
-  async function runAction(kind: "accept" | "snooze"): Promise<void> {
-    if (!selectedMsg) return setToast({ text: "inbox empty", kind: "err" });
+  /** Accept or snooze `target` (default: the selected row); an accept confirmed in its panel passes the request the panel showed. */
+  async function runAction(kind: "accept" | "snooze", target: Message | undefined = selectedMsg): Promise<void> {
+    if (!target) return setToast({ text: "inbox empty", kind: "err" });
     const alias = requireIdentity();
     if (!alias) return;
-    const acts = actionsFor(selectedMsg);
+    const acts = actionsFor(target);
     if (kind === "accept" && !acts.accept) return setToast({ text: "only a request can be accepted", kind: "err" });
     if (kind === "snooze" && !acts.snooze) return setToast({ text: "only an owed ask can be snoozed", kind: "err" });
-    const out = kind === "accept" ? await acceptMsg(client, alias, selectedMsg.id) : await snoozeMsg(client, alias, selectedMsg.id);
+    const out = kind === "accept" ? await acceptMsg(client, alias, target.id) : await snoozeMsg(client, alias, target.id);
     setToast({ text: out.text, kind: out.ok ? "ok" : "err" });
     if (out.ok) void refresh();
   }
@@ -581,7 +582,7 @@ function App({ client }: { client: Client }) {
       if (modal.t === "accept") {
         if (key.return || input === "y") {
           setModal(null);
-          void runAction("accept");
+          void runAction("accept", modal.msg);
         } else if (key.escape || input === "n" || input === "q") setModal(null);
         return;
       }

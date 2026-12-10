@@ -119,6 +119,18 @@ describe("the user sentinel — broker guard", () => {
     expect(hub).not.toContain("user");
   });
 
+  test("a released service mailbox that still holds mail is listed, since release is the one way a service is gone", () => {
+    const svc = okOf(call("register", { alias: "bot-x", sessionId: "svc:bot-x", service: true }));
+    tokens.set("bot-x", svc.token as string);
+    const p = okOf(call("register", { alias: "agent-a", sessionId: "sid-a", cwd: "/w" }));
+    tokens.set("agent-a", p.token as string);
+    okOf(call("send", { from: "agent-a", to: "bot-x", kind: "inform", body: "queued for the bot" }, "agent-a"));
+    okOf(call("release", { alias: "bot-x" }, "bot-x"));
+    expect(registry.has("bot-x")).toBe(true); // the row stays while mail waits
+    expect((okOf(call("orphans", {})).orphans as { alias: string }[]).map((o) => o.alias)).toContain("bot-x");
+    expect((okOf(call("asks", {})).orphans as { alias: string }[]).map((o) => o.alias)).toContain("bot-x");
+  });
+
   test("the sentinel can speak: a send from user delivers like any peer's", () => {
     tokens.set("user", registry.openOwnerSession("desk", true, 0));
     okOf(call("register", { alias: "user", sessionId: "svc:user", service: true }, "user"));

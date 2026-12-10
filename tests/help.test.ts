@@ -88,12 +88,15 @@ describe("help pages", () => {
     }
   });
 
-  test("<command> -h prints that command's page and does not run it", async () => {
+  test("<command> -h as the only word, and --help anywhere, print that command's page and do not run it", async () => {
     out = [];
     expect(await run(["help", "send"])).toBe(0);
     const viaHelp = page();
     out = [];
-    expect(await run(["send", "--to", "a", "-h"])).toBe(0);
+    expect(await run(["send", "-h"])).toBe(0);
+    expect(page()).toBe(viaHelp);
+    out = [];
+    expect(await run(["send", "--to", "a", "--help"])).toBe(0);
     expect(page()).toBe(viaHelp);
     out = [];
     expect(await run(["daemon", "--help"])).toBe(0);

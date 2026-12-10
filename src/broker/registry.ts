@@ -348,7 +348,7 @@ export class Registry {
    *
    * With `dryRun` nothing is changed: the count and `names` are what a real run would drop.
    */
-  pruneOffline(beforeTs: number, opts: { dryRun?: boolean; names?: string[] } = {}): number {
+  pruneOffline(beforeTs: number, opts: { dryRun?: boolean; names?: string[]; only?: string[] } = {}): number {
     let removed = 0;
     for (const [alias, e] of this.entries) {
       // services never heartbeat — looking dead is their normal state, so
@@ -357,6 +357,7 @@ export class Registry {
       // service that explicitly left is removable like anyone else — without
       // this, a service row would be immortal with no removal path at all.
       if (e.service && e.lastSeen !== 0) continue;
+      if (opts.only && !opts.only.includes(alias)) continue; // a caller that named who goes gets exactly those
       if (this.statusOf(e) !== "offline" || e.lastSeen >= beforeTs) continue;
       if (this.backend.pending(alias).length > 0) continue; // keep live mailboxes
       const aliasFile = join(config.tokensDir, encodeURIComponent(alias));

@@ -76,7 +76,7 @@ _claude_ipc() {
     -i) _arguments '--help[print the command page]' ;;
     interactive) _arguments '--help[print the command page]' ;;
     tail) _arguments '--once[print one frame and exit; also what a pipe gets]' '--operator[bodies for the whole machine]' '--all[older spelling of --operator]' '--help[print the command page]' ;;
-    compose) _arguments '--from[sender; default is this session’s alias]:value:' '--help[print the command page]' ;;
+    compose) _arguments '--from[sender; default is this session’s alias]:value:' '--yes[send without the y/N question (also -y); piped input never asks]' '--help[print the command page]' ;;
     daemon) _arguments '--help[print the command page]' ;;
     serve) _arguments '--help[print the command page]' ;;
     prune) _arguments '--offline-for[default 1d]:value:' '--dry-run[list who would go and change nothing]' '--help[print the command page]' ;;
