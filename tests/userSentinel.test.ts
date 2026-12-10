@@ -191,22 +191,24 @@ describe("acting-picker hygiene", () => {
       entry("dead-2", { status: "offline" }),
     ];
     for (const p of peers) holdToken(p.alias);
-    expect(actingCandidates(peers).map((c) => c.alias)).toEqual(["alive-1"]);
-    expect(actingCandidates(peers, true).map((c) => c.alias)).toEqual(["alive-1", "dead-1", "dead-2"]);
+    expect(actingCandidates(peers).map((c) => c.alias)).toEqual(["user", "alive-1"]);
+    expect(actingCandidates(peers, true).map((c) => c.alias)).toEqual(["user", "alive-1", "dead-1", "dead-2"]);
   });
 
   test("an all-dead roster still offers the dead — an empty picker is a dead end", () => {
     const peers = [entry("dead-only", { status: "offline" })];
     holdToken("dead-only");
-    expect(actingCandidates(peers).map((c) => c.alias)).toEqual(["dead-only"]);
+    expect(actingCandidates(peers).map((c) => c.alias)).toEqual(["user", "dead-only"]);
   });
 
   test("the user sentinel outranks live sessions; rows carry session context", () => {
     const peers = [
       entry("busy-agent", { sinceSeenS: 5, sessionAliases: ["busy-agent", "busy-sibling"] }),
-      entry("user", { service: true, status: "idle", sessionId: "svc:user" }),
+      entry("second-agent"),
+      entry("user", { service: true, status: "offline", sessionId: "svc:user" }),
     ];
-    for (const p of peers) holdToken(p.alias);
+    for (const p of peers.filter((p) => p.alias !== "user")) holdToken(p.alias);
+    expect(actingCandidates(peers).map((c) => c.alias)).toEqual(["user", "busy-agent", "second-agent"]);
     const [first, second] = actingCandidates(peers);
     expect(first!.alias).toBe("user");
     expect(first!.service).toBe(true);
@@ -216,6 +218,6 @@ describe("acting-picker hygiene", () => {
 
   test("an alias with no readable token is never offered — it could not act anyway", () => {
     const peers = [entry("tokenless-xyz")];
-    expect(actingCandidates(peers, true)).toEqual([]);
+    expect(actingCandidates(peers, true).map((c) => c.alias)).toEqual(["user"]);
   });
 });
