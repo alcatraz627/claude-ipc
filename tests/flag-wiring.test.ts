@@ -239,7 +239,7 @@ describe("flag wiring — every allowlisted flag observably does something", () 
       JSON.stringify({ type: "user", uuid: "fw-u1", origin: { kind: "human" }, message: { content: "please go ahead and merge" } }) + "\n",
     );
     const prev = process.env.CLAUDE_CODE_SESSION_ID;
-    process.env.CLAUDE_CODE_SESSION_ID = "sid-fw-quote";
+    process.env.CLAUDE_CODE_SESSION_ID = "sid-me";
     try {
       await cli(["send", "--to", "peer", "--from", "me", "--quote", "go ahead and merge", "Q1"]);
       expect(captured("send")[0]).toMatchObject({

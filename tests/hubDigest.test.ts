@@ -111,7 +111,7 @@ function suite(name: string, makeBackend: () => StorageBackend): void {
       // Prune drops the empty-boxed offline rows (ghost-z AND sender); mail keeps
       // dead-x and sid-A's boxes. sender re-registers — the real after-prune path.
       okOf(call("prune", { offlineForS: 1800 }));
-      reg("sender", "sid-B", "/proj/w");
+      reg("sender", "sid-B", "/proj/w", "sender");
       okOf(call("heartbeat", { alias: "lane-a" }, "lane-a")); // revives sid-A (entry survived via mail)
       notified = [];
     });
