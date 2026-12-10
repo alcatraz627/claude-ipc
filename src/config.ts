@@ -25,6 +25,9 @@ function parseAllowlist(raw: string | undefined): Record<string, string[]> {
   }
 }
 
+/** When the token grace window closes for good, in epoch seconds: 2026-12-24 00:00 UTC. */
+export const TOKEN_GRACE_ENDS = Date.UTC(2026, 11, 24) / 1000;
+
 export const config = {
   home,
   socketPath: process.env.CLAUDE_IPC_SOCKET ?? join(home, "run", "ipc.sock"),
@@ -60,6 +63,14 @@ export const config = {
   // (real sessions register via the SessionStart hook); set =0 to allow ad-hoc
   // unregistered senders (e.g. quick CLI tests).
   strict: (process.env.CLAUDE_IPC_STRICT ?? "1") !== "0",
+
+  // Every send, reply, decline and cancel must carry the sender's identity token. The one
+  // way round it is IPC_TOKEN_GRACE=1, a migration week that ends on its own at
+  // TOKEN_GRACE_ENDS: token-less acts still go through, marked unverified identity.
+  identity: {
+    tokensRequired: true,
+    tokenGraceUntil: process.env.IPC_TOKEN_GRACE === "1" ? TOKEN_GRACE_ENDS : null,
+  },
 
   // Transient/headless sessions opt out of joining the roster (set by a launcher
   // for sub-agents / `claude -p` runs that shouldn't appear as addressable peers).

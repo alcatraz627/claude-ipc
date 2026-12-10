@@ -7,6 +7,9 @@ import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { Client } from "../src/client.ts";
+import { config } from "../src/config.ts";
+import type { RegistryEntry } from "../src/models.ts";
+import { PROTOCOL_VERSION, type Request } from "../src/protocol.ts";
 
 const tmpSock = (): string => `/tmp/cipc-${process.pid}-${Math.random().toString(36).slice(2, 10)}.sock`;
 const tmpTokens = (): string => mkdtempSync(join(tmpdir(), "cipc-tok-"));
@@ -87,5 +90,43 @@ describe("identity / token capability", () => {
     await c.register("alice", { sessionId: "sA", cwd: "/a" }); // now she's a known actor
     expect((await c.send({ from: "alice", to: "bob", kind: "inform", body: "x" })).msgId).toBeDefined();
     b.stop();
+  });
+});
+
+describe("tokens are mandatory: no token on record, no send, reply or cancel", () => {
+  const req = (op: string, args: Record<string, unknown>, token?: string) => ({ v: PROTOCOL_VERSION, op, args, token }) as Request;
+  const legacy = { alias: "legacy", sessionId: "s-old", cwd: "/l", caps: [], pid: null, tty: null, lastSeen: 1000, status: "live", token: null } as RegistryEntry;
+  const setup = (graceUntil: number | null) => {
+    const backend = new MemoryBackend();
+    backend.saveRegistry([legacy]); // a row from before tokens: registered, but no token on record
+    const registry = new Registry(backend, () => 1000, { idleS: 300, offlineS: 1800 });
+    let n = 0;
+    const router = new Router(backend, registry, () => 1000, () => `msg-${++n}`, null, () => {}, {}, false, null, 600, {
+      tokensRequired: true,
+      tokenGraceUntil: graceUntil,
+    });
+    const reg = router.handle(req("register", { alias: "bob", sessionId: "sB", cwd: "/b" })) as { ok: true; result: { token: string } };
+    return { router, backend, bobToken: reg.result.token };
+  };
+
+  test("a token-less send, reply and cancel are refused; the broker runs with tokens required", () => {
+    expect(config.identity.tokensRequired).toBe(true);
+    const { router, bobToken } = setup(null);
+    const sent = router.handle(req("send", { from: "legacy", to: "bob", kind: "query", body: "hi?" }));
+    expect(sent).toMatchObject({ ok: false, error: { code: "unauthorized" } });
+    expect(router.handle(req("send", { from: "ghost", to: "bob", kind: "inform", body: "never registered" }))).toMatchObject({ ok: false });
+    const ask = router.handle(req("send", { from: "bob", to: "legacy", kind: "query", body: "q?" }, bobToken)) as { ok: true; result: { msgId: string } };
+    expect(router.handle(req("reply", { from: "legacy", corrId: ask.result.msgId, body: "a" }))).toMatchObject({ ok: false, error: { code: "unauthorized" } });
+    const own = router.handle(req("send", { from: "bob", to: "legacy", kind: "query", body: "q2?" }, bobToken)) as { ok: true; result: { msgId: string } };
+    expect(router.handle(req("cancel", { corrId: own.result.msgId }))).toMatchObject({ ok: false, error: { code: "unauthorized" } });
+  });
+
+  test("inside the grace window a token-less send arrives stamped unverified identity", () => {
+    const { router, backend } = setup(2000);
+    const sent = router.handle(req("send", { from: "legacy", to: "bob", kind: "inform", body: "hi" })) as { ok: true; result: { msgId: string } };
+    expect(sent.ok).toBe(true);
+    expect(backend.get(sent.result.msgId)?.contextPtr?.unverifiedIdentity).toBe(true);
+    const late = setup(999); // the window closed before "now" (1000)
+    expect(late.router.handle(req("send", { from: "legacy", to: "bob", kind: "inform", body: "hi" }))).toMatchObject({ ok: false });
   });
 });

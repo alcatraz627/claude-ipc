@@ -281,6 +281,7 @@ export function main(): void {
     config.strict,
     config.reply.byS,
     config.reply.finalGraceS,
+    config.identity,
   );
   // Boot-time counts for the log only — the broker is DB-backed (every op reads
   // SQLite live), so there is no in-memory working set to rebuild: a queued

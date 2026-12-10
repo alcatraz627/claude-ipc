@@ -41,6 +41,9 @@ export interface ContextPtr {
   // A signed card an agent forwarded with its own note. The body is the agent's words; the
   // owner's signed text lives only inside the card, so the two never mix.
   relayedCard?: RelayedCard;
+  // Set by the broker, never the sender: this message went through the token grace window,
+  // so nothing proved who sent it.
+  unverifiedIdentity?: boolean;
 }
 
 /** A signed owner card forwarded by a peer, plus the id of the message it was copied from. */

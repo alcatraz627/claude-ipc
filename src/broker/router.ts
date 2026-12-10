@@ -34,6 +34,22 @@ const fail = (code: string, message: string, data?: unknown): Response => ({
 
 const SENDABLE: readonly Kind[] = ["inform", "query", "request"];
 
+/**
+ * How hard the broker holds senders to their identity token.
+ *
+ * `tokensRequired` makes the token mandatory: an alias with no token on record cannot
+ * send, reply, decline or cancel. `tokenGraceUntil` (epoch seconds) is a short migration
+ * window in which such an act still goes through, stamped as unverified identity so the
+ * receiver knows nobody proved who sent it. The owner's `user` identity never gets grace.
+ */
+export interface TrustOptions {
+  tokensRequired?: boolean;
+  tokenGraceUntil?: number | null;
+}
+
+/** How an act passed the identity check: proven by token, or let through by the grace window. */
+type ActorCheck = { denied: Response } | { unverified: boolean };
+
 export class Router {
   constructor(
     private backend: StorageBackend,
@@ -46,6 +62,7 @@ export class Router {
     private strict = false, // require a send's `from` to be registered (closes the forge-before-register window)
     private defaultReplyByS: number | null = null, // how long a sender waits before the ask gets chased; null = never
     private finalGraceS = 600, // ...and how much longer before the sender is released to act
+    private trust: TrustOptions = {},
   ) {}
 
   handle(req: Request): Response {
@@ -208,6 +225,31 @@ export class Router {
     return null;
   }
 
+  /**
+   * Gate an act that puts words in front of someone under `alias`: send, reply, decline, cancel.
+   *
+   * With tokens required, an alias with no token on record is refused, except inside the
+   * grace window, where the act goes through marked unverified.
+   */
+  private checkActor(req: Request, alias: string, verb: string): ActorCheck {
+    const tok = this.registry.tokenOf(alias);
+    if (tok) return req.token === tok ? { unverified: false } : { denied: fail("unauthorized", `not authorized to act as ${alias}`) };
+    if (!this.trust.tokensRequired) return { unverified: false };
+    const grace = this.trust.tokenGraceUntil;
+    if (grace != null && this.now() < grace) return { unverified: true };
+    return {
+      denied: fail(
+        "unauthorized",
+        `${alias} has no identity token on record, so nothing was ${verb}. A session gets one when it registers: claude-ipc register ${alias}`,
+      ),
+    };
+  }
+
+  /** The broker's mark on a reply that went through on grace, or null when the token proved the sender. */
+  private identityStamp(actor: { unverified: boolean }): ContextPtr | null {
+    return actor.unverified ? { sessionId: "", transcriptPath: "", cwd: "", unverifiedIdentity: true } : null;
+  }
+
   private heartbeat(req: Request): Response {
     const a = req.args as { alias?: string };
     if (a.alias) {
@@ -254,8 +296,8 @@ export class Router {
     // signature (nudges, park notices). Reject it as a sender unconditionally, not
     // behind the disableable strict flag, or a peer can forge a broker notice.
     if (Router.RESERVED.has(a.from)) return fail("bad_args", `"${a.from}" is reserved — you can't send as the broker.`);
-    const denied = this.requireOwner(req, a.from); // you may only send AS yourself
-    if (denied) return denied;
+    const actor = this.checkActor(req, a.from, "sent"); // you may only send AS yourself
+    if ("denied" in actor) return actor.denied;
     // A token-authenticated send proves the owner is alive right now — refresh
     // liveness before the content guards: a send refused for an empty body or bad
     // kind still came from a live agent, and requireOwner blocked anyone who isn't.
@@ -333,9 +375,15 @@ export class Router {
     // A service's own row is the source of its label, so a receiver can tell a tool from
     // a session without trusting anything the sender wrote about itself.
     const sender = this.registry.get(a.from);
+    // The identity stamp is the broker's word alone, so whatever the sender wrote there is dropped.
+    const { unverifiedIdentity: _forged, ...given } = a.contextPtr ?? ({} as Partial<ContextPtr>);
+    const senderPtr = a.contextPtr ? (given as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
-      ? { transcriptPath: "", cwd: sender.cwd, ...a.contextPtr, sessionId: sender.sessionId }
-      : (a.contextPtr ?? null);
+      ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
+      : (senderPtr ?? null);
+    if (actor.unverified) {
+      contextPtr = { transcriptPath: "", cwd: "", sessionId: "", ...contextPtr, unverifiedIdentity: true };
+    }
     // The flag rides on the message itself, so every reader that asks "is this owed?"
     // (the turn-end hook, the owed verb, the digest) sees it without a second lookup.
     if (expectReply) {
@@ -704,8 +752,9 @@ export class Router {
     };
     if (!a.from || !a.corrId) return fail("bad_args", "reply needs from + corrId");
     if (Router.RESERVED.has(a.from)) return fail("bad_args", `"${a.from}" is reserved — you can't reply as the broker.`);
-    const denied = this.requireOwner(req, a.from); // you may only reply AS yourself
-    if (denied) return denied;
+    const actor = this.checkActor(req, a.from, "delivered"); // you may only reply AS yourself
+    if ("denied" in actor) return actor.denied;
+    const stamp = this.identityStamp(actor);
     this.registry.touchByAct(a.from); // an authorized reply is proof of life
     const origin = this.backend.originOf(a.corrId);
     if (!origin) {
@@ -719,6 +768,7 @@ export class Router {
           return this.replyToInform(
             { from: a.from, corrId: a.corrId, body: a.body, status: a.status, errorCode: a.errorCode, terminal: a.terminal },
             msg,
+            stamp,
           );
         }
         const other = msg.fromAlias === a.from ? msg.toAlias : msg.fromAlias;
@@ -777,6 +827,7 @@ export class Router {
       terminal,
       body: a.body ?? "",
       conversationId: origin.conversationId,
+      contextPtr: stamp,
     });
     this.backend.append(resp);
     this.backend.enqueue(resp.id, origin.fromAlias);
@@ -823,6 +874,7 @@ export class Router {
   private replyToInform(
     a: { from: string; corrId: string; body?: string; status?: Status; errorCode?: ErrorCode; terminal?: boolean },
     origin: Message,
+    stamp: ContextPtr | null,
   ): Response {
     // only someone the inform was actually delivered to (or a project member) has standing
     const bad = this.notActable(a.corrId, a.from);
@@ -845,6 +897,7 @@ export class Router {
       terminal: a.terminal ?? true,
       body: a.body ?? "",
       conversationId: origin.conversationId,
+      contextPtr: stamp,
     });
     this.backend.append(resp);
     this.backend.enqueue(resp.id, origin.fromAlias);
@@ -958,8 +1011,9 @@ export class Router {
   private decline(req: Request): Response {
     const a = req.args as { from?: string; msgId?: string; reason?: string };
     if (!a.from || !a.msgId) return fail("bad_args", "decline needs from + msgId");
-    const denied = this.requireOwner(req, a.from); // only the recipient declines
-    if (denied) return denied;
+    const actor = this.checkActor(req, a.from, "declined"); // only the recipient declines
+    if ("denied" in actor) return actor.denied;
+    const stamp = this.identityStamp(actor);
     this.registry.touchByAct(a.from);
     const bad = this.notActable(a.msgId, a.from);
     if (bad) return bad;
@@ -1005,6 +1059,7 @@ export class Router {
         terminal: true,
         body: a.reason ?? "",
         conversationId: origin.conversationId,
+        contextPtr: stamp,
       });
       this.backend.append(resp);
       this.backend.enqueue(resp.id, origin.fromAlias);
@@ -1032,8 +1087,8 @@ export class Router {
       }
       return fail("no_message", `no message with id ${a.corrId} — nothing to cancel`);
     }
-    const denied = this.requireOwner(req, origin.fromAlias);
-    if (denied) return denied;
+    const actor = this.checkActor(req, origin.fromAlias, "cancelled");
+    if ("denied" in actor) return actor.denied;
     // A recipient who SAW the ask is told it was withdrawn (kind "response" so the
     // wake path carries it) rather than finding out by composing an answer into a
     // refusal; a copy never seen is consumed silently. A second cancel is a no-op.
