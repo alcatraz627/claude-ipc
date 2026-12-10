@@ -53,6 +53,25 @@ describe("the user sentinel — broker guard", () => {
     expect(store.loadRegistry()[0]?.token === null).toBe(true);
   });
 
+  test("Frontdesk bootstrap needs an unlocked owner session for register and count", async () => {
+    const args = { alias: "user", sessionId: "svc:user", cwd: "/", service: true };
+    expect(call("register", args)).toMatchObject({ ok: false, error: { code: "unauthorized" } });
+    registry.registerOwnerRow({ cwd: "/" });
+    tokens.set("user", crypto.randomUUID());
+    expect(call("count", { alias: "user" }, "user")).toMatchObject({ ok: false, error: { code: "unauthorized" } });
+    const broker = startBroker({ socketPath: join(tmpdir(), `fd-${process.pid}.sock`),
+      router: new Router(new MemoryBackend(), registry, () => clock, () => "msg-test", null, () => {}, {}, true, null, 600,
+        { checkPassword: async (value) => value === "fixture" }) });
+    try {
+      const c = new Client(broker.socketPath);
+      await c.unlockOwner("fixture", { label: "frontdesk", keep: true });
+      expect((await c.register("user", args)).registered).toBe(true);
+      expect((await c.count("user")).count).toBe(0);
+    } finally {
+      broker.stop();
+    }
+  });
+
   test("a session cannot wear 'user' as its alias — the refusal names the real path", () => {
     const r = call("register", { alias: "user", sessionId: "sid-imposter" }) as Response;
     expect(r.ok).toBe(false);
