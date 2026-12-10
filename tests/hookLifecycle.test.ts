@@ -14,6 +14,8 @@ import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { Client } from "../src/client.ts";
+import { makeMessage } from "../src/models.ts";
+import { MAX_FRAME_BYTES } from "../src/protocol.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 
 const HOME = mkdtempSync(join(tmpdir(), "ipc-hooks-"));
@@ -42,8 +44,9 @@ async function runHook(script: string, input: Record<string, unknown>): Promise<
 describe("hook lifecycle — the wiring, not just the RPC", () => {
   let broker: BrokerHandle;
 
+  const backend = new MemoryBackend();
+
   beforeAll(async () => {
-    const backend = new MemoryBackend();
     const legacy = { sessionId: "sid-preupgrade", cwd: projDir, caps: [], pid: null, tty: null, lastSeen: 0, status: "offline" as const };
     backend.saveRegistry(["older", "resume"].map(alias => ({ ...legacy, alias, token: "fixture-" + alias })));
     const registry = new Registry(backend, () => Math.floor(Date.now() / 1000), { idleS: 300, offlineS: 1800 });
@@ -74,6 +77,23 @@ describe("hook lifecycle — the wiring, not just the RPC", () => {
     expect(out).toContain("queued before reconnect");
     writeFileSync(join(HOME, "tokens", "older"), "fixture-older", { mode: 0o600 });
     expect(await runHook("sessionStart.ts", { ...session, session_title: "older" })).toContain("You are older");
+  });
+
+  test("prompt hook delivers project mail alongside an oversized personal row", async () => {
+    const alias = "hl-large";
+    const session = { session_id: "sid-hl-large", cwd: projDir, session_title: alias };
+    const client = new Client(sock, undefined, join(HOME, "tokens"));
+    await client.register(alias, { sessionId: session.session_id, cwd: projDir });
+    const large = makeMessage({ id: "legacy-large", kind: "inform", fromAlias: "hl-mailer", toAlias: alias,
+      ts: 1, body: "x".repeat(MAX_FRAME_BYTES) });
+    backend.append(large);
+    backend.enqueue(large.id, alias);
+    await client.send({ from: "hl-mailer", to: "proj:" + projDir, kind: "inform", body: "project mail arrived" });
+    const out = await runHook("userPromptSubmit.ts", session);
+    expect(out).toContain("project mail arrived");
+    expect(out).toContain(large.id);
+    expect(backend.deliveryStates(alias).get(large.id)).toBe("queued");
+    expect(await runHook("userPromptSubmit.ts", session)).not.toContain("project mail arrived");
   });
 
   test("sessionStart surfaces the dead predecessor on a FRESH start", async () => {

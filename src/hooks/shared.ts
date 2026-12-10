@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { deriveAlias, readAliasForSession, sanitizeAlias } from "../aliasStore.ts";
 import { TIER_RULE, TIER_WORD, trustOf, USER_SENTINEL, type Tier, type Trust } from "../authority.ts";
-import type { Client } from "../client.ts";
+import { BrokerError, type Client } from "../client.ts";
 import { config } from "../config.ts";
 import { owesReply } from "../owed.ts";
 import type { ContextPtr } from "../models.ts";
@@ -316,18 +316,23 @@ export async function deliverContext(
   via: "hook" | "resume",
   projectDir?: string,
 ): Promise<string | null> {
-  const res = (await client.deliver(alias, via)) as { messages: InMsg[] };
-  let proj: InMsg[] = [];
-  if (projectDir) {
-    try {
-      proj = (((await client.deliverProject(projectDir, via, alias)) as { messages: InMsg[] }).messages ?? []);
-    } catch {
-      // not a member, or broker degraded — session mail above still delivered
-    }
-  }
+  const reads = [client.deliver(alias, via)];
+  if (projectDir) reads.push(client.deliverProject(projectDir, via, alias));
+
   const blocks: string[] = [];
-  if (res.messages.length) blocks.push(formatMessages(res.messages, alias, projectDir));
-  if (proj.length) blocks.push(formatProjectMessages(proj, projectDir!, alias));
+  const results = await Promise.allSettled(reads);
+  for (const [index, result] of results.entries()) {
+    if (result.status === "rejected") {
+      const error = result.reason;
+      if (error instanceof BrokerError && error.code === "oversize") blocks.push(neutralizeFrame(error.message));
+      else if (index === 0) console.error("[claude-ipc] personal mailbox:", String(error));
+      continue;
+    }
+    const messages: InMsg[] = result.value.messages ?? [];
+    if (messages.length) blocks.push(index === 0
+      ? formatMessages(messages, alias, projectDir)
+      : formatProjectMessages(messages, projectDir!, alias));
+  }
   return blocks.length ? blocks.join("\n\n") : null;
 }
 
