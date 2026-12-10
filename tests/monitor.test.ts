@@ -37,6 +37,17 @@ describe("monitor glyphs are the dashboard's glyphs", () => {
     expect(frame).not.toContain("◐");
   });
 
+  test("a hidden body reads as a state with the flag that shows it, not the broker's marker", async () => {
+    const frame = await monitorSnapshot(
+      viewer([{ alias: "p-live", status: "live" }], [
+        { fromAlias: "a", toAlias: "b", kind: "inform", corrId: null, status: null, errorCode: null, body: "[hidden: you are not a party to this message]", bodyHidden: true, ts: 1000 },
+      ]),
+      { color: false },
+    );
+    expect(frame).toContain("hidden · --operator");
+    expect(frame).not.toContain("not a party");
+  });
+
   test("the owner's mailbox is listed while offline, and the count of offline rows leaves it out", async () => {
     const frame = await monitorSnapshot(
       viewer([

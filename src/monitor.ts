@@ -25,6 +25,7 @@ interface Msg {
   status: string | null;
   errorCode: string | null;
   body: string;
+  bodyHidden?: boolean;
   ts: number;
 }
 
@@ -90,7 +91,7 @@ export async function monitorSnapshot(
     ? recent.map((m) => {
         const route = `${bold(m.fromAlias)}${dim("→")}${bold(m.toAlias)}`;
         const corr = m.corrId ? " " + dim(`(re ${m.corrId})`) : "";
-        return `  ${dim(clock(m.ts))}  ${route}  ${kindTag(m)}${corr}  ${dim(m.body.slice(0, 56))}`;
+        return `  ${dim(clock(m.ts))}  ${route}  ${kindTag(m)}${corr}  ${dim(m.bodyHidden ? "hidden · --operator" : m.body.slice(0, 56))}`;
       })
     : [dim("  (none)")];
 
