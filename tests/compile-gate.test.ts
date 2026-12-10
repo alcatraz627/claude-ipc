@@ -48,7 +48,7 @@ test(
       // Run from the temp dir so a working binary proves it needs no node_modules.
       const run = Bun.spawnSync([out, "help"], { cwd: dir });
       expect(run.exitCode).toBe(0);
-      expect(new TextDecoder().decode(run.stdout)).toContain("cross-session messaging");
+      expect(new TextDecoder().decode(run.stdout)).toContain("messages between Claude sessions");
       // the compiled binary carries the current message frame, and a stale one is caught
       expect(distMissing(dir, ["claude-ipc-gate"])).toEqual([]);
       writeFileSync(join(dir, "stale"), "an old build with ⟨request from a · owner quote verified⟩ only");

@@ -11,7 +11,8 @@ import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
 import { cardLines, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
 import { humanAge, type ContextPtr, type Grant, type RegistryEntry, type OwnerCard } from "./models.ts";
-import { monitorSnapshot, runTail } from "./monitor.ts";
+import { mainHelp, verbHelp, verbPage, VERSION } from "./help.ts";
+import { colorEnabled, monitorSnapshot, runTail } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
 import { verifyOwnerCard, verifyRelayedCard } from "./ownerCard.ts";
 import { findOwnerQuote, latestOwnerTurn, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
@@ -246,16 +247,27 @@ function parseDuration(s: string): number | null {
 // sit anywhere on the line (e.g. `reply <id> --from x --partial <body...>`).
 const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply", "for-owner"]);
 
-function parse(argv: string[]): { cmd: string; positional: string[]; flags: Record<string, FlagValue> } {
+interface Parsed {
+  cmd: string;
+  positional: string[];
+  flags: Record<string, FlagValue>;
+  /** `-h` or `--help` appeared anywhere before a bare `--`. */
+  help: boolean;
+}
+
+function parse(argv: string[]): Parsed {
   const cmd = argv[0] ?? "help";
   const positional: string[] = [];
   const flags: Record<string, FlagValue> = {};
+  let help = false;
   for (let i = 1; i < argv.length; i++) {
     const t = argv[i] as string;
-    if (t.startsWith("--")) {
+    if (t === "-h" || t === "--help") {
+      help = true;
+    } else if (t.startsWith("--")) {
       const key = t.slice(2);
       const next = argv[i + 1];
-      if (!BOOLEAN_FLAGS.has(key) && next !== undefined && !next.startsWith("--")) {
+      if (!BOOLEAN_FLAGS.has(key) && next !== undefined && !next.startsWith("--") && next !== "-h") {
         flags[key] = next;
         i++;
       } else {
@@ -265,85 +277,8 @@ function parse(argv: string[]): { cmd: string; positional: string[]; flags: Reco
       positional.push(t);
     }
   }
-  return { cmd, positional, flags };
+  return { cmd, positional, flags, help };
 }
-
-const USAGE = `claude-ipc — cross-session messaging
-
-  register <alias> [--service]  (claim a mailbox; --service = a non-session identity —
-                              a server/cron/bot that never heartbeats and is never auto-pruned.
-                              "user" is the human owner's sentinel: sessions can't wear it,
-                              and no agent's shell can send as it; it needs the owner token,
-                              claimed once from the owner's own shell: register user --service.
-                              --takeover = take a name from a session still running)
-  release <alias>            (give up a name for good; its row stays offline only while mail waits in it)
-  send   --to <b> | --to-project <dir|name> [--from <a>] [--source <tool>] [--quote "<owner's words>"]
-         [--for-owner] [--card <msg-id>] [--kind inform|query|request] [--ttl N]
-         [--expect-reply] [--reply-by|--follow-up 5m|90s|none] [--no-reply-expected] <body...> | --body-file <path>
-                             (--body-file: read the body from a file, byte-exact — use it when the
-                              body has backticks, quotes, or $() the shell would eat.)
-                             (--source: send as a tool outside any session, such as a browser extension.
-                              Registers the name as a service on first use.)
-                             (--quote: attach the owner's exact words from THIS session's transcript, so
-                              the receiver can check them. Refuses to send if the owner did not type them.)
-                             (--for-owner: passing on what the owner just asked? Attaches their latest typed
-                              turn, whole, so the receiver sees their words verified. Refuses if it is too short.)
-                             (--card: forward the owner's signed card from a message in YOUR mailbox
-                              history, with your words as the note. The receiver checks the signature
-                              itself. Refuses to send if the card does not verify here.)
-  verify <msg-id> [--json]   (did the owner really type or sign what this message carries? Checks a quote,
-                              a signed card, or a relayed card. Exit 0 only if so)
-                             (--reply-by: how long you'll wait before the ask is chased for you.
-                              They get nudged at that mark; 10m later you're told nobody answered and
-                              may act without one — the ask stays open and a late reply still reaches
-                              you. Default 5m. Sending the LAST message in a chain? --no-reply-expected)
-                             (--expect-reply: make an INFORM owed, so the recipient's turn-end hook keeps it
-                              in front of them until they answer, as for a query. An inform that holds a
-                              "?" is already owed; use this when it has none. --follow-up is --reply-by
-                              under the name that fits: when to re-surface it once if still unanswered.
-                              See later whether it is still open: claude-ipc sent <msg-id>)
-                             (--from auto-inferred from THIS session's alias; --kind defaults to inform;
-                              project mail waits for ANY session working in that directory tree)
-  reply  <corr-id> [--from <alias>] [--status error] [--partial] <body...>
-                             (--from auto-inferred; --partial = interim ack/update, omit for the final reply)
-  inbox  <alias> [--consume] | --project [dir]   (project peek is open; consume needs membership)
-  peers  [--by-session]      (roster; --by-session = one row per session, aliases inline)
-  projects                   (project mailboxes with pending mail)
-  orphans [--project [dir]] [--triage]  (dead sessions' waiting mail; --triage folds superseded/stale arcs)
-  supersede <old-id> --by <new-id> [--from <a>]  (your later message replaces an earlier one — successors fold it)
-  who    <query> [--json]    (resolve a half-remembered name → ranked, successor-aware matches)
-  count  <alias> [--cursor] [--unseen]  (pending count — cheap, for tab-title segments. Session-scoped;
-                              can DECREASE (TTL sweep, sibling consume); FAILS on an
-                              unregistered alias rather than reading as an empty box.
-                              --cursor appends seq=<n>: a monotonic inbox-event cursor that
-                              moves on ANY inbox change and survives broker restarts, so a
-                              net-zero window — one message in, one consumed — is visible.
-                              --unseen counts only queued + delivered mail, leaving out
-                              "surfaced" (already shown to the agent). inbox --json rows
-                              carry deliveryState: queued | delivered | surfaced)
-  digest [--project <dir>] [--json]  (hub-digest §5.1: one project's fabric state, session-keyed;
-                              read-only peek — consumes nothing, notifies nobody)
-  asks   --all [--json]      (hub-digest §5.2: every open ask machine-wide + orphan roster; read-only)
-  log    [--peer <a>] [--since <epoch>]
-  status <msg-id>            (a message's delivery + response lifecycle)
-  sent   <msg-id> [--json]   (delivery state of a message YOU sent, per recipient — did they see it?)
-  show   <msg-id> [--json]   (one message, readable — headers, body, replies; --json for pipelines)
-  owed   [--as <alias>]      (every ask you still owe an answer, across ALL your aliases + this project)
-  feedback <text...>         (file a report to the claude-ipc maintainers — works even when none are running)
-  accept <msg-id> --as <alias>
-  decline <msg-id> --as <alias> [--reason <r>]
-  snooze <msg-id> --as <alias>  (defer without consuming — stays pending + owed)
-  cancel <msg-id>               (abandon an outstanding query/request YOU sent)
-  grant  coordinator <alias> --project <dir>   (owner only, from the owner's own shell: that agent may direct
-                              the plan and priorities of work in <dir>. Kept by the name across restarts,
-                              /clear and re-registers, until revoked)
-  revoke coordinator <alias> [--project <dir>] (owner only: take it back, for one project or all)
-  grants [--json]            (who holds which role; every registered agent is a colleague by default)
-  compose                    (interactive: pick a live peer + notes, then send)
-  -i | interactive           (full-screen dashboard: live roster, inbox, copy menu)
-  tail                       (live monitor, full-screen redraw — for a human)
-  prune  [--offline-for <30m|2h|1d>]   (drop peers offline past the window; default 1d)
-  daemon status|start|stop`;
 
 // The flags each command actually reads. Validated PER COMMAND, not globally: a flag
 // that is real for a different verb (`register --ttl`, `send --reason`) is still a
@@ -381,6 +316,8 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   peers: ["by-session"],
   who: ["json"],
   projects: [],
+  daemon: [],
+  serve: [],
   "-i": [],
   interactive: [],
 };
@@ -459,7 +396,7 @@ export function withinOneEdit(a: string, b: string): boolean {
 class OwnerPromptError extends Error {}
 
 export async function run(argv: string[], opts: { socketPath?: string; askPassword?: () => Promise<string | null> } = {}): Promise<number> {
-  const { cmd, positional, flags } = parse(argv);
+  const { cmd, positional, flags, help } = parse(argv);
   const client = new Client(opts.socketPath ?? config.socketPath);
   // Small output goes through console.log (test-capturable, human-normal). A
   // large payload must use the process.stdout stream instead: Bun's console
@@ -472,6 +409,31 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
       stdoutDrain = new Promise((resolve) => process.stdout.write(s + "\n", () => resolve()));
     } else console.log(s);
   };
+
+  if (cmd === "-V" || cmd === "--version") {
+    out(`claude-ipc ${VERSION}`);
+    return 0;
+  }
+  // `help`, `-h` and `--help` are the same page; `help <command>` and `<command> -h` are that command's.
+  const helpWord = cmd === "help" || cmd === "-h" || cmd === "--help";
+  const topic = helpWord ? positional[0] : help ? cmd : undefined;
+  if (helpWord || help) {
+    if (!topic) {
+      out(mainHelp(colorEnabled()));
+      return 0;
+    }
+    const verb = verbHelp(topic);
+    if (!verb) {
+      console.error(`unknown command: ${topic}  try: claude-ipc help`);
+      return 2;
+    }
+    out(verbPage(verb, colorEnabled()));
+    return 0;
+  }
+  if (!verbHelp(cmd)) {
+    console.error(`unknown command: ${cmd}  try: claude-ipc help`);
+    return 2;
+  }
 
   const allowedFlags = COMMAND_FLAGS[cmd];
   if (allowedFlags) {
@@ -1637,8 +1599,8 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
         return code;
       }
       default:
-        out(USAGE);
-        return cmd === "help" ? 0 : 2;
+        console.error(`unknown command: ${cmd}  try: claude-ipc help`);
+        return 2;
     }
   } catch (e) {
     if (e instanceof OwnerPromptError) {
