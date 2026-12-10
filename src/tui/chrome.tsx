@@ -59,7 +59,8 @@ export function KeyHints({ pairs, onKey }: { pairs: [string, string][]; onKey?: 
 }
 
 const EXITS: [string, string][] = [["?", "help"], ["q", "quit"]];
-const EXITS_WIDTH = EXITS.reduce((n, p, i) => n + (i ? 3 : 0) + hintWidth(p), 0);
+const PANEL_EXITS: [string, string][] = [["esc", "close"]];
+const exitsWidth = (pairs: [string, string][]): number => pairs.reduce((n, p, i) => n + (i ? 3 : 0) + hintWidth(p), 0);
 
 export interface FooterProps {
   width: number;
@@ -68,13 +69,16 @@ export interface FooterProps {
   /** The view's hints, most important first; null while a modal owns the keys. */
   hints: [string, string][] | null;
   toast: { text: string; kind: "ok" | "err" } | null;
+  /** A panel is open: the exits name what closes it, since `q` closes the panel and not the dashboard. */
+  modalOpen?: boolean;
   onKey?: (k: string) => void;
 }
 
 /** The bottom row: counter, as many hints as fit, then the toast or the exits pinned right. */
-export function FooterRow({ width, counter, hints, toast, onKey }: FooterProps) {
+export function FooterRow({ width, counter, hints, toast, modalOpen, onKey }: FooterProps) {
+  const exits = modalOpen ? PANEL_EXITS : EXITS;
   // paddingX 1 on each side, a gap of 1 between children
-  const reserved = 2 + (counter ? counter.length + 1 : 0) + (toast ? Math.min(toast.text.length, Math.floor(width / 2)) : EXITS_WIDTH) + 2;
+  const reserved = 2 + (counter ? counter.length + 1 : 0) + (toast ? Math.min(toast.text.length, Math.floor(width / 2)) : exitsWidth(exits)) + 2;
   const shown = hints ? fitHints(hints, Math.max(0, width - reserved)) : [];
   return (
     <Box paddingX={1} gap={1}>
@@ -92,7 +96,7 @@ export function FooterRow({ width, counter, hints, toast, onKey }: FooterProps) 
           {toast.text}
         </Text>
       ) : (
-        <KeyHints pairs={EXITS} onKey={onKey} />
+        <KeyHints pairs={exits} onKey={onKey} />
       )}
     </Box>
   );

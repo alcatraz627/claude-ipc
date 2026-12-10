@@ -100,11 +100,23 @@ describe.skipIf(!haveTmux)("the built binary, in a terminal", () => {
     expect(peers).not.toContain("0 pending");
     tmux("send-keys", "-t", "e", "4");
     await waitFor(/clean fabric/, "the ORPHANS tab's empty state");
+    // q leaves at once: nothing is typed and unsent, so there is nothing to confirm
     tmux("send-keys", "-t", "e", "q");
-    await waitFor(/quit/i, "the quit prompt");
-    tmux("send-keys", "-t", "e", "y");
     expect(await exitStatus()).toBe("0");
   }, 60_000);
+
+  test("bare claude-ipc, help and -V: one short page, exit 0, a version", () => {
+    for (const args of [[], ["-h"], ["--help"], ["help"], ["help", "send"]]) {
+      const r = Bun.spawnSync([bin, ...args], { env: { ...process.env, NO_COLOR: "1" } });
+      expect(r.exitCode).toBe(0);
+      const text = new TextDecoder().decode(r.stdout);
+      expect(text.split("\n").length).toBeLessThanOrEqual(args[1] ? 60 : 41); // the page and its trailing newline
+      expect(text).not.toContain("\x1b");
+    }
+    const v = Bun.spawnSync([bin, "-V"]);
+    expect(v.exitCode).toBe(0);
+    expect(new TextDecoder().decode(v.stdout)).toMatch(/^claude-ipc \d+\.\d+\.\d+\n$/);
+  });
 
   test("tail: draws the roster, and q ends it", async () => {
     launch("tail");

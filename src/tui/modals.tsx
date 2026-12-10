@@ -10,6 +10,7 @@ import { humanDuration, type Message } from "../models.ts";
 import { USER_SENTINEL, type ActingCandidate } from "./identity.ts";
 import type { CopyField, PreviewData } from "./model.ts";
 import { inlineHead, PICKER_WINDOW } from "./model.ts";
+import { helpLines } from "./keys.ts";
 import { STATUS_COLOR, STATUS_GLYPH, theme } from "./theme.ts";
 import { TextField } from "./widgets/TextField.tsx";
 
@@ -225,34 +226,11 @@ export function PasswordInput({
   );
 }
 
-const HELP_LINES: [string, string][] = [
-  ["tab / 1-5", "switch view"],
-  ["↑↓ / jk", "move selection"],
-  ["/", "filter roster / search log (! = regex · esc clears)"],
-  ["y", "copy menu for the selection"],
-  ["v", "fabric overview"],
-  ["u", "pause / resume the auto-refresh"],
-  ["+ / -", "slower / faster auto-refresh"],
-  ["< / >", "roster sort: status · seen · alias · owed"],
-  ["f", "inbox: show only what's owed"],
-  ["w", "log: wrap rows to full bodies"],
-  ["m", "inbox: mark seen (local · never consumes)"],
-  ["o", "expand / collapse offline peers"],
-  ["c / enter", "compose (enter on a peer prefills them)"],
-  ["i / →", "focus the inbox pane (esc returns)"],
-  ["r a d s", "reply · accept · decline · snooze (inbox)"],
-  ["R", "refresh now (auto every 5s)"],
-  ["@", "act as a different identity"],
-  ["d", "start the broker (when down)"],
-  ["?", "this help"],
-  ["q / esc", "quit (guarded)"],
-];
-
-export function Help() {
+export function Help({ cadenceS }: { cadenceS: number }) {
   return (
     <Frame title="keys">
       <Box flexDirection="column" marginTop={1}>
-        {HELP_LINES.map(([k, desc]) => (
+        {helpLines(cadenceS).map(([k, desc]) => (
           <Text key={k}>
             <Text bold color={theme.accent}>
               {k.padEnd(12)}
@@ -260,6 +238,23 @@ export function Help() {
             <Text>{desc}</Text>
           </Text>
         ))}
+      </Box>
+      <Box marginTop={1}>
+        <Text dim>esc / ? close</Text>
+      </Box>
+    </Frame>
+  );
+}
+
+/** Ask before accepting a request: an accept cannot be taken back. */
+export function AcceptConfirm({ msg }: { msg: Message }) {
+  return (
+    <Frame title={`accept ${msg.id}?`}>
+      <Box flexDirection="column" marginTop={1}>
+        <Text dim wrap="truncate-end">{`${msg.kind} from ${inlineHead(msg.fromAlias, 24)}: ${inlineHead(msg.body, 60)}`}</Text>
+      </Box>
+      <Box marginTop={1}>
+        <Text dim>enter accept · esc back</Text>
       </Box>
     </Frame>
   );

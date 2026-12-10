@@ -5,9 +5,12 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Client } from "../src/client.ts";
 import { makeMessage, type Message, type RegistryEntry } from "../src/models.ts";
 import { fetchFabric } from "../src/tui/data.ts";
+import { FOOTER_HINTS, helpLines, KEY_ROWS, quitNeedsConfirm } from "../src/tui/keys.ts";
 import {
   actionsFor,
   copyFieldsForMessage,
@@ -628,5 +631,43 @@ describe("fabricState", () => {
     expect(fabricState({ brokerUp: false, at: 0 })).toBe("loading");
     expect(fabricState({ brokerUp: false, at: 1700000000 })).toBe("down");
     expect(fabricState({ brokerUp: true, at: 1700000000 })).toBe("up");
+  });
+});
+
+describe("the key legend and the dispatcher agree", () => {
+  // every single character the dispatcher compares, read from its source
+  const source = readFileSync(join(import.meta.dir, "..", "src", "tui", "app.tsx"), "utf8");
+  const bound = new Set([...source.matchAll(/input === "(\\t|[^"\\])"/g)].map((m) => (m[1] === "\\t" ? "\t" : m[1]!)));
+  const listed = new Set(KEY_ROWS.flatMap((r) => [...r.chars]));
+
+  test("every key the dispatcher binds is in the legend, and every key the legend lists is bound", () => {
+    expect([...bound].filter((c) => !listed.has(c)).sort()).toEqual([]);
+    expect([...listed].filter((c) => !bound.has(c)).sort()).toEqual([]);
+  });
+
+  test("the footer hints name keys the legend lists", () => {
+    const labels = KEY_ROWS.map((r) => r.label).join(" ");
+    for (const [key] of Object.values(FOOTER_HINTS).flat()) {
+      const known = [...key].every((c) => listed.has(c)) || labels.includes(key) || ["↑↓", "enter", "esc", "tab", "i/→", "<>"].includes(key);
+      expect(known).toBe(true);
+    }
+  });
+
+  test("the legend says the refresh cadence it is on, and starts the broker on D, not d", () => {
+    const text = helpLines(10).map(([k, d]) => `${k} ${d}`).join("\n");
+    expect(text).toContain("auto every 10s");
+    expect(text).not.toContain("every 5s");
+    expect(helpLines(5).find(([k]) => k === "D")?.[1]).toContain("start the broker");
+    expect(helpLines(5).find(([k]) => k === "r a d s")?.[1]).toContain("decline");
+    for (const key of ["g / G", "pgup / pgdn", "ctrl+d / ctrl+e"]) expect(helpLines(5).map(([k]) => k)).toContain(key);
+  });
+
+  test("quitting asks only while a panel holds unsent text", () => {
+    expect(quitNeedsConfirm(null)).toBe(false);
+    expect(quitNeedsConfirm({ t: "help" })).toBe(false);
+    expect(quitNeedsConfirm({ t: "reply", value: "" })).toBe(false);
+    expect(quitNeedsConfirm({ t: "reply", value: "half an answer" })).toBe(true);
+    expect(quitNeedsConfirm({ t: "compose", body: { text: "  " } })).toBe(false);
+    expect(quitNeedsConfirm({ t: "compose", body: { text: "draft" } })).toBe(true);
   });
 });

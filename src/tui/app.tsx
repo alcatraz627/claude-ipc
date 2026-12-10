@@ -16,6 +16,7 @@ import type { Message } from "../models.ts";
 import { acceptMsg, declineMsg, replyTo, snoozeMsg } from "./actions.ts";
 import { copyToClipboard } from "./clipboard.ts";
 import { FooterRow, HeaderRow, useTermWidth } from "./chrome.tsx";
+import { FOOTER_HINTS, quitNeedsConfirm } from "./keys.ts";
 import { ComposePanel, KINDS, REPLY_BY_OPTIONS, type ComposeState, type ComposeStep } from "./compose.tsx";
 import { EMPTY_SNAPSHOT, fetchFabric, selectedMailbox, type FabricSnapshot } from "./data.ts";
 import { editInEditor } from "./editor.ts";
@@ -49,7 +50,7 @@ import {
 } from "./model.ts";
 import { LogView, OrphansView, ProjectsView } from "./views/browse.tsx";
 import type { EditState } from "./widgets/textarea-ops.ts";
-import { AskInput, CopyMenu, Help, IdentityPicker, Overview, PasswordInput, QuitGuard } from "./modals.tsx";
+import { AcceptConfirm, AskInput, CopyMenu, Help, IdentityPicker, Overview, PasswordInput, QuitGuard } from "./modals.tsx";
 import { theme } from "./theme.ts";
 import { InboxList, MessagePane } from "./views/inbox.tsx";
 import { HomeView, type Pane } from "./views/peers.tsx";
@@ -70,6 +71,7 @@ type Modal =
   | { t: "reply"; msg: Message; value: string }
   | { t: "decline"; msg: Message; value: string }
   | { t: "password"; value: string; checking: boolean }
+  | { t: "accept"; msg: Message }
   | ComposeState
   | null;
 
@@ -457,6 +459,20 @@ function App({ client }: { client: Client }) {
     if (out.ok) void refresh();
   }
 
+  /** `a` asks before it accepts: an accept cannot be taken back. */
+  function askAccept(): void {
+    if (!selectedMsg) return setToast({ text: "inbox is empty — nothing to act on", kind: "err" });
+    if (!requireIdentity()) return;
+    if (!actionsFor(selectedMsg).accept) return setToast({ text: "only a request can be accepted", kind: "err" });
+    setModal({ t: "accept", msg: selectedMsg });
+  }
+
+  /** Leave at once; ask first only while a panel holds text that was typed and not sent. */
+  function requestQuit(): void {
+    if (quitNeedsConfirm(modal)) setModal({ t: "quit" });
+    else exit();
+  }
+
   async function submitAskModal(m: Modal & ({ t: "reply" } | { t: "decline" })): Promise<void> {
     const alias = requireIdentity();
     if (!alias) return;
@@ -562,6 +578,13 @@ function App({ client }: { client: Client }) {
         if (c.step === "confirm" && key.return) return void submitCompose(c);
         return;
       }
+      if (modal.t === "accept") {
+        if (key.return || input === "y") {
+          setModal(null);
+          void runAction("accept");
+        } else if (key.escape || input === "n" || input === "q") setModal(null);
+        return;
+      }
       if (modal.t === "quit") {
         if (input === "y" || key.return) exit();
         else if (input === "n" || key.escape || input === "q") setModal(null);
@@ -633,10 +656,10 @@ function App({ client }: { client: Client }) {
     if (input === "+" || input === "=") return setRefreshIdx((i) => Math.min(CADENCES.length - 1, i + 1));
     if (input === "-") return setRefreshIdx((i) => Math.max(0, i - 1));
     if (input === "v") return setModal({ t: "overview" });
-    if (input === "q") return setModal({ t: "quit" });
+    if (input === "q") return requestQuit();
     if (input === "@") return openIdentityPicker();
     if (input === "c") return openCompose();
-    if (input === "d" && !snapshot.brokerUp) return startBroker();
+    if (input === "D" && !snapshot.brokerUp) return startBroker();
 
     // -- inbox keys, wherever the inbox has focus (home lower pane or INBOX tab) --
     if (inboxFocused) {
@@ -645,7 +668,7 @@ function App({ client }: { client: Client }) {
       if (input === "g") return setInboxSel(0);
       if (input === "G") return setInboxSel(Math.max(0, inbox.length - 1));
       if (key.return || input === "r") return openAskModal("reply");
-      if (input === "a") return void runAction("accept");
+      if (input === "a") return askAccept();
       if (input === "d") return openAskModal("decline");
       if (input === "s") return void runAction("snooze");
       if (input === "f") {
@@ -665,7 +688,7 @@ function App({ client }: { client: Client }) {
       if (key.escape) {
         // one level up: the home's primary pane, or the quit guard from the tab
         if (view === "peers") return setFocusedPane("roster");
-        return setModal({ t: "quit" });
+        return requestQuit();
       }
       return;
     }
@@ -696,7 +719,7 @@ function App({ client }: { client: Client }) {
       }
       if (key.escape) {
         if (filter) return setFilter("");
-        return setModal({ t: "quit" });
+        return requestQuit();
       }
       return;
     }
@@ -735,10 +758,10 @@ function App({ client }: { client: Client }) {
           return setModal({ t: "copy", fields: copyFieldsForMessage(logSorted[logClamped]!, identity?.alias), sel: 0 });
         return setToast({ text: "nothing selected", kind: "err" });
       }
-      if (key.escape) return setModal({ t: "quit" });
+      if (key.escape) return requestQuit();
       return;
     }
-    if (key.escape) return setModal({ t: "quit" });
+    if (key.escape) return requestQuit();
   }
 
   useInput(
@@ -809,7 +832,7 @@ function App({ client }: { client: Client }) {
             </Text>
             <Text dim> — press </Text>
             <Text bold color={theme.accent}>
-              d
+              D
             </Text>
             <Text dim> to start the daemon</Text>
           </Box>
@@ -818,8 +841,10 @@ function App({ client }: { client: Client }) {
         {modal ? (
           modal.t === "quit" ? (
             <QuitGuard />
+          ) : modal.t === "accept" ? (
+            <AcceptConfirm msg={modal.msg} />
           ) : modal.t === "help" ? (
-            <Help />
+            <Help cadenceS={CADENCES[refreshIdx]! / 1000} />
           ) : modal.t === "overview" ? (
             <Overview data={fabricOverview(snapshot, identity?.alias)} />
           ) : modal.t === "copy" ? (
@@ -959,17 +984,8 @@ function App({ client }: { client: Client }) {
         <FooterRow
           width={termWidth}
           counter={!modal && posTotal > 0 ? `[${posAt}/${posTotal}]` : null}
-          hints={
-            modal
-              ? null
-              : inboxFocused
-                ? [["↑↓", "move"], ["r", "reply"], ["a", "accept"], ["d", "decline"], ["s", "snooze"], ["f", "owed"], ["m", "seen"], ["y", "copy"], ["esc", "back"]]
-                : view === "peers"
-                  ? [["↑↓", "move"], ["enter", "compose"], ["y", "copy"], ["/", "filter"], ["<>", "sort"], ["o", "offline"], ["i/→", "inbox"]]
-                  : view === "log"
-                    ? [["↑↓", "move"], ["/", "search"], ["w", "wrap"], ["o", "operator bodies"], ["y", "copy"], ["tab", "views"]]
-                    : [["↑↓", "move"], ["y", "copy"], ["tab", "views"], ["R", "refresh"]]
-          }
+          hints={modal ? null : inboxFocused ? FOOTER_HINTS.inbox : view === "peers" ? FOOTER_HINTS.peers : view === "log" ? FOOTER_HINTS.log : FOOTER_HINTS.other}
+          modalOpen={modal !== null}
           toast={toast}
           onKey={(k) => dispatchOne(k, NO_FLAGS)}
         />
