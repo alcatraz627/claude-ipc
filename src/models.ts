@@ -61,6 +61,8 @@ export interface OwnerCard {
   verb: string;
   /** The kind of model the owner wants on this card (opus, fable or sonnet). Not part of the signature. */
   lane?: string | null;
+  /** On a follow-up or an answer: the card or question it is about. Signed. */
+  parent?: string | null;
   project?: string | null;
   session?: string | null;
   text?: string;

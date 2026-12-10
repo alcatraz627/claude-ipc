@@ -76,6 +76,15 @@ Any miss shows `unverified · owner card FAILED` with the reason. A card with no
 
 Every verified owner card adds a `lane:` line when the card has one, and one line on sending a receipt with `reply --partial`. A `side` card adds a line saying to hand it to a helper sub-agent. The lane is not part of the signature, so a signed card's body stays exactly what the phone signed.
 
+A follow-up on a card, or the owner's answer to an agent's question, is a card too, with verb `followup` or `answer` and a `parent`: the id of the card or question it is about. It verifies the same way, with two differences:
+
+| | Follow-up | Answer |
+|---|---|---|
+| Heading in the body | `Owner follow-up <id> on <parent>` | `Owner answer <id> on <parent>` |
+| Signed bytes | `parent` sits right after `verb`: `{"v":1,"id":…,"verb":"followup","parent":…,"project":…,…}` | the same, with `"verb":"answer"` |
+
+So the words cannot be moved onto another thread: a changed parent breaks the signature. Every other verb signs the same bytes as before, without `parent`.
+
 A verified card is the owner's own message. It does not widen what the session may do, and a request still goes through accept or decline.
 
 Known limit: the same signed card can be delivered again to the session it was signed for until it expires. Frontdesk refuses a reused nonce at its own door, so this needs a process that can already send as `user`.

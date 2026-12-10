@@ -13,12 +13,20 @@ import type { OwnerCard } from "./models.ts";
 
 const KEY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** The exact bytes the phone signed: one line of JSON, keys in this order, no spaces. */
+/** Verbs that answer something already said: a follow-up on a card, an answer to an agent's question. */
+const REPLY_VERBS = new Set(["followup", "answer"]);
+
+/**
+ * The exact bytes the owner's device signed: one line of JSON, keys in this order, no spaces.
+ * A follow-up or an answer also signs the id of the card or question it is about, right after
+ * the verb, so the same words cannot be moved onto another thread.
+ */
 export function cardSignedBytes(c: OwnerCard): string {
   return JSON.stringify({
     v: 1,
     id: c.id,
     verb: c.verb,
+    ...(REPLY_VERBS.has(c.verb) ? { parent: c.parent ?? null } : {}),
     project: c.project ?? null,
     session: c.session ?? null,
     text_sha256: createHash("sha256").update(c.text ?? "", "utf8").digest("hex"),
@@ -58,6 +66,9 @@ function checkSignedCard(card: OwnerCard, keysDir: string, now: number): Signatu
   ) {
     return { ok: false, code: "incomplete", detail: "the card is missing a signed field, or one has the wrong type" };
   }
+  if (REPLY_VERBS.has(card.verb) && (typeof card.parent !== "string" || !card.parent || !card.parent.isWellFormed())) {
+    return { ok: false, code: "incomplete", detail: `a ${card.verb} must name the card or question it is about` };
+  }
   // Broken Unicode hashes the same as its replacement character, so two different texts could share a signature.
   if (![card.id, card.verb, card.text, card.nonce, card.project ?? "", card.session ?? ""].every((s) => s.isWellFormed())) {
     return { ok: false, code: "bad_text", detail: "a signed field holds broken Unicode" };
@@ -92,7 +103,12 @@ export function verifyOwnerCard(card: OwnerCard, ctx: CardContext): CardCheck {
   const text = card.text as string; // checkSignedCard has proved it is a string
   // The whole message must be the signed text under the one heading frontdesk writes, built
   // here from signed fields. Matching only the ending would let unsigned words ride in front.
-  const heading = `Owner card ${card.id} (${card.verb})${card.project ? ` for ${basename(card.project)}` : ""}`;
+  const heading =
+    card.verb === "followup"
+      ? `Owner follow-up ${card.id} on ${card.parent}`
+      : card.verb === "answer"
+        ? `Owner answer ${card.id} on ${card.parent}`
+        : `Owner card ${card.id} (${card.verb})${card.project ? ` for ${basename(card.project)}` : ""}`;
   // Frontdesk adds one more thing: where the files named in the signed text sit on disk. That
   // line is rebuilt here from the signed text, so it cannot carry words the owner did not sign.
   const shas = [...new Set([...text.matchAll(/fd-file:([0-9a-f]{64})/g)].map((m) => m[1] as string))];

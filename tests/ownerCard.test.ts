@@ -74,6 +74,21 @@ describe("a card the owner signed", () => {
   });
 });
 
+describe("a follow-up or an answer the owner signed", () => {
+  test("verifies like any card, under its own heading, and the parent it names is part of what was signed", () => {
+    const f = card({ id: "f1", verb: "followup", parent: "c1", text: "use the second trace" });
+    const body = "Owner follow-up f1 on c1\n\nuse the second trace";
+    expect(verdict(f, { body })?.tag).toBe("owner card verified");
+    expect(formatMessages([msg(f, { body, kind: "query" })], "me")).toContain("⟨query from user · owner, verified · signed card · msg-1⟩");
+    const a = card({ id: "a1", verb: "answer", parent: "q-7", text: "yes, ship it" });
+    expect(verdict(a, { body: "Owner answer a1 on q-7\n\nyes, ship it" })?.tag).toBe("owner card verified");
+    // moved onto another thread: the signature no longer matches, and the heading must name the signed parent
+    expect(verdict({ ...f, parent: "c9" }, { body: "Owner follow-up f1 on c9\n\nuse the second trace" })?.detail).toContain("bad_signature");
+    expect(verdict(f, { body: "Owner follow-up f1 on c9\n\nuse the second trace" })?.detail).toContain("body_differs");
+    expect(verdict(card({ id: "f2", verb: "followup", parent: null }), { body: "Owner follow-up f2 on null\n\nmerge the retry branch" })?.detail).toContain("incomplete");
+  });
+});
+
 describe("what cannot earn the label", () => {
   const failed = (v: ReturnType<typeof verdict>, code: string) => {
     expect(v?.tag).toBe("owner card FAILED");
