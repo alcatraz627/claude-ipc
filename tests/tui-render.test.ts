@@ -11,6 +11,7 @@ import { Box } from "ink-terminal";
 import { cellAtIndex } from "ink-terminal/core";
 import type { Message } from "../src/models.ts";
 import { MailPeek } from "../src/tui/views/browse.tsx";
+import { FooterRow, HeaderRow, fitHints } from "../src/tui/chrome.tsx";
 
 // The renderer's own off-screen paint is not in the package's public exports, so it is
 // loaded by file path (a variable path also keeps tsc from type-checking the package source).
@@ -56,5 +57,51 @@ describe("MailPeek", () => {
     // the first two messages are fully on screen: header then the whole stored body
     expect(text).toContain(`msg-0 ${bodyFor(400)}`);
     expect(text).toContain(`msg-1 ${bodyFor(401)}`);
+  });
+});
+
+describe("header and footer rows at 80 columns", () => {
+  const VIEWS = ["peers", "inbox", "projects", "orphans", "log"];
+  const header = (width: number) =>
+    rows(
+      React.createElement(HeaderRow, {
+        width,
+        views: VIEWS,
+        view: "peers",
+        onPickView: () => {},
+        paused: false,
+        operatorBodies: false,
+        identity: "acting as security-fable",
+        cadence: "every 5s · 3s",
+      }),
+      width,
+    );
+  const PEER_HINTS: [string, string][] = [["↑↓", "move"], ["enter", "compose"], ["y", "copy"], ["/", "filter"], ["<>", "sort"], ["o", "offline"], ["i/→", "inbox"]];
+  const footer = (width: number) =>
+    rows(React.createElement(FooterRow, { width, counter: "[1/13]", hints: PEER_HINTS, toast: null }), width);
+
+  test("the tab strip stays on one row and keeps every view reachable", () => {
+    const lines = header(80);
+    expect(lines.length).toBe(1);
+    const line = lines[0]!.replace(/\s+/g, " ");
+    expect(line).toContain("1:PEERS 2 3 4 5");
+    expect(line).toContain("acting as security-fable");
+    expect(line).toContain("every 5s · 3s");
+    // wide terminals still spell every tab out
+    expect(header(130)[0]).toContain("2:INBOX");
+  });
+
+  test("the footer keeps the counter and the exits whole and drops hints from the end", () => {
+    const lines = footer(80);
+    expect(lines.length).toBe(1);
+    const line = lines[0]!.replace(/\s+/g, " ");
+    expect(line).toContain("[1/13]");
+    expect(line).toContain("? help · q quit");
+    expect(line).toContain("↑↓ move");
+    expect(line).not.toContain("…");
+    // a narrower strip loses hints, never the exits
+    expect(footer(40)[0]).toContain("? help · q quit");
+    expect(fitHints(PEER_HINTS, 23)).toEqual([["↑↓", "move"], ["enter", "compose"]]);
+    expect(fitHints(PEER_HINTS, 3)).toEqual([]);
   });
 });

@@ -15,6 +15,7 @@ import { BrokerError } from "../client.ts";
 import type { Message } from "../models.ts";
 import { acceptMsg, declineMsg, replyTo, snoozeMsg } from "./actions.ts";
 import { copyToClipboard } from "./clipboard.ts";
+import { FooterRow, HeaderRow, useTermWidth } from "./chrome.tsx";
 import { ComposePanel, KINDS, REPLY_BY_OPTIONS, type ComposeState, type ComposeStep } from "./compose.tsx";
 import { EMPTY_SNAPSHOT, fetchFabric, selectedMailbox, type FabricSnapshot } from "./data.ts";
 import { editInEditor } from "./editor.ts";
@@ -75,26 +76,6 @@ type Modal =
 interface Toast {
   text: string;
   kind: "ok" | "err";
-}
-
-/** The footer keybar: accented key, dim label — the same convention as the help
- *  overlay. Hints are click targets (R8): a click dispatches the single-char key. */
-function KeyHints({ pairs, onKey }: { pairs: [string, string][]; onKey?: (k: string) => void }) {
-  return (
-    <Box>
-      {pairs.map(([k, label], i) => (
-        <Box key={k} onClick={onKey && k.length === 1 ? () => onKey(k) : undefined}>
-          <Text dim wrap="truncate-end">
-            {i > 0 ? " · " : ""}
-            <Text bold color={theme.accent}>
-              {k}
-            </Text>
-            {` ${label}`}
-          </Text>
-        </Box>
-      ))}
-    </Box>
-  );
 }
 
 /** Scroll a list pane so its keyboard selection stays visible. */
@@ -784,6 +765,7 @@ function App({ client }: { client: Client }) {
     { isActive: !editorBusy && !filterEditing && !logQueryEditing && modal?.t !== "reply" && modal?.t !== "decline" },
   );
 
+  const termWidth = useTermWidth();
   const refreshedAgo = snapshot.at ? Math.max(0, nowS - snapshot.at) : null;
 
   // Where the keyboard cursor sits in the focused list — the long-list
@@ -809,38 +791,16 @@ function App({ client }: { client: Client }) {
   return (
     <AlternateScreen mouseTracking>
       <Box flexDirection="column" height="100%">
-        <Box paddingX={1} gap={2}>
-          <Text bold>claude-ipc</Text>
-          <Box gap={1}>
-            {VIEWS.map((v, i) => (
-              <Box key={v} onClick={() => setView(v)}>
-                {v === view ? (
-                  <Text bold color={theme.accent}>{`${i + 1}:${v.toUpperCase()}`}</Text>
-                ) : (
-                  <Text dim>{`${i + 1}:${v.toUpperCase()}`}</Text>
-                )}
-              </Box>
-            ))}
-          </Box>
-          {/* mode tokens: the two states that are otherwise invisible from the frame */}
-          {paused && (
-            <Text bold color={theme.warn}>
-              paused
-            </Text>
-          )}
-          {logOperator && (
-            <Text bold color={theme.err}>
-              operator-bodies
-            </Text>
-          )}
-          <Spacer />
-          <Text dim>
-            {identity ? (identity.mode === "owner" ? "owner view" : identity.mode === "acting-as" ? `acting as ${identity.alias}` : identity.alias) : "read-only"}
-          </Text>
-          <Text dim>
-            {paused ? "paused" : refreshedAgo === null ? "…" : `every ${CADENCES[refreshIdx]! / 1000}s · ${refreshedAgo}s`}
-          </Text>
-        </Box>
+        <HeaderRow
+          width={termWidth}
+          views={VIEWS}
+          view={view}
+          onPickView={(v) => setView(v as View)}
+          paused={paused}
+          operatorBodies={logOperator}
+          identity={identity ? (identity.mode === "owner" ? "owner view" : identity.mode === "acting-as" ? `acting as ${identity.alias}` : identity.alias) : "read-only"}
+          cadence={paused ? "paused" : refreshedAgo === null ? "…" : `every ${CADENCES[refreshIdx]! / 1000}s · ${refreshedAgo}s`}
+        />
 
         {!snapshot.brokerUp && snapshot.at > 0 && (
           <Box paddingX={1}>
@@ -996,34 +956,23 @@ function App({ client }: { client: Client }) {
           />
         )}
 
-        <Box paddingX={1} gap={1}>
-          {/* help+quit are pinned right so narrow terminals truncate hints, never the exits */}
-          {!modal && posTotal > 0 && <Text dim>{`[${posAt}/${posTotal}]`}</Text>}
-          {modal ? (
-            <Text dim> </Text>
-          ) : (
-            <KeyHints
-              pairs={
-                inboxFocused
-                  ? [["↑↓", "move"], ["r", "reply"], ["a", "accept"], ["d", "decline"], ["s", "snooze"], ["f", "owed"], ["m", "seen"], ["y", "copy"], ["esc", "back"]]
-                  : view === "peers"
-                    ? [["↑↓", "move"], ["enter", "compose"], ["y", "copy"], ["/", "filter"], ["<>", "sort"], ["o", "offline"], ["i/→", "inbox"]]
-                    : view === "log"
-                      ? [["↑↓", "move"], ["/", "search"], ["w", "wrap"], ["o", "operator bodies"], ["y", "copy"], ["tab", "views"]]
-                      : [["↑↓", "move"], ["y", "copy"], ["tab", "views"], ["R", "refresh"]]
-              }
-              onKey={(k) => dispatchOne(k, NO_FLAGS)}
-            />
-          )}
-          <Spacer />
-          {toast ? (
-            <Text bold color={toast.kind === "ok" ? theme.ok : theme.err}>
-              {toast.text}
-            </Text>
-          ) : (
-            <KeyHints pairs={[["?", "help"], ["q", "quit"]]} onKey={(k) => dispatchOne(k, NO_FLAGS)} />
-          )}
-        </Box>
+        <FooterRow
+          width={termWidth}
+          counter={!modal && posTotal > 0 ? `[${posAt}/${posTotal}]` : null}
+          hints={
+            modal
+              ? null
+              : inboxFocused
+                ? [["↑↓", "move"], ["r", "reply"], ["a", "accept"], ["d", "decline"], ["s", "snooze"], ["f", "owed"], ["m", "seen"], ["y", "copy"], ["esc", "back"]]
+                : view === "peers"
+                  ? [["↑↓", "move"], ["enter", "compose"], ["y", "copy"], ["/", "filter"], ["<>", "sort"], ["o", "offline"], ["i/→", "inbox"]]
+                  : view === "log"
+                    ? [["↑↓", "move"], ["/", "search"], ["w", "wrap"], ["o", "operator bodies"], ["y", "copy"], ["tab", "views"]]
+                    : [["↑↓", "move"], ["y", "copy"], ["tab", "views"], ["R", "refresh"]]
+          }
+          toast={toast}
+          onKey={(k) => dispatchOne(k, NO_FLAGS)}
+        />
       </Box>
     </AlternateScreen>
   );
