@@ -17,7 +17,7 @@ import { checkLoginPassword } from "../src/loginCheck.ts";
 import type { RegistryEntry } from "../src/models.ts";
 import type { Request, Response } from "../src/protocol.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
-import { fetchFabric } from "../src/tui/data.ts";
+import { fetchFabric, selectedMailbox } from "../src/tui/data.ts";
 import { actingCandidates, unlockOwner } from "../src/tui/identity.ts";
 
 describe("the user sentinel — broker guard", () => {
@@ -164,6 +164,10 @@ describe("the owner view: the login password opens every mailbox", () => {
       await agents.send({ from: "agent-b", to: "agent-a", kind: "inform", body: "the parser is green" });
       const owner = await fetchFabric(desk, "user", false, true);
       expect(owner.peerInboxes.get("agent-a")?.map((m) => m.body)).toEqual(["the parser is green"]);
+      await agents.leave("agent-a");
+      const target = selectedMailbox(desk, "owner", "user", "orphans", undefined, { alias: "agent-a" });
+      expect((await target!.fetch()).messages.map((m: { body: string }) => m.body)).toEqual(["the parser is green"]);
+      expect((await agents.check("agent-a")).messages).toHaveLength(1);
       const shut = await fetchFabric(desk, undefined, false, false);
       expect(shut.peerInboxes.get("agent-a")).toBeNull(); // without the owner view, not ours to read
       await expect(desk.check("agent-a", true)).rejects.toThrow(/unauthorized/); // the owner looks; it never takes the mail

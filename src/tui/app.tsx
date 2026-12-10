@@ -16,7 +16,7 @@ import type { Message } from "../models.ts";
 import { acceptMsg, declineMsg, replyTo, snoozeMsg } from "./actions.ts";
 import { copyToClipboard } from "./clipboard.ts";
 import { ComposePanel, KINDS, REPLY_BY_OPTIONS, type ComposeState, type ComposeStep } from "./compose.tsx";
-import { EMPTY_SNAPSHOT, fetchFabric, type FabricSnapshot } from "./data.ts";
+import { EMPTY_SNAPSHOT, fetchFabric, selectedMailbox, type FabricSnapshot } from "./data.ts";
 import { editInEditor } from "./editor.ts";
 import { actingCandidates, sessionIdentity, unlockOwner, USER_SENTINEL, type ActingCandidate, type Identity } from "./identity.ts";
 import {
@@ -335,12 +335,7 @@ function App({ client }: { client: Client }) {
 
   // Peek the selected project/orphan mailbox — read-only, never consuming.
   useEffect(() => {
-    const target =
-      view === "projects" && snapshot.projects[projClamped]
-        ? { key: `proj:${snapshot.projects[projClamped]!.path}`, fetch: () => client.checkProject(snapshot.projects[projClamped]!.path, false, identity?.alias) }
-        : view === "orphans" && snapshot.orphans[orphClamped]
-          ? { key: `orph:${snapshot.orphans[orphClamped]!.alias}`, fetch: () => client.check(snapshot.orphans[orphClamped]!.alias, false) }
-          : null;
+    const target = selectedMailbox(client, identity?.mode, identity?.alias, view, snapshot.projects[projClamped], snapshot.orphans[orphClamped]);
     if (!target) return;
     let stale = false;
     target
@@ -350,7 +345,7 @@ function App({ client }: { client: Client }) {
     return () => {
       stale = true;
     };
-  }, [view, projClamped, orphClamped, snapshot.at]);
+  }, [client, identity?.mode, identity?.alias, view, projClamped, orphClamped, snapshot.at]);
 
   // null = not fetched yet (or another target's data): the pane renders its
   // loading branch, never "empty" beside a row saying N pending (review #6)

@@ -62,6 +62,15 @@ export const EMPTY_SNAPSHOT: FabricSnapshot = {
   unreadable: { myInbox: true, history: true, projects: true, orphans: true },
 };
 
+/** Read the selected mailbox with the same identity as the rest of the dashboard. */
+export function selectedMailbox(client: Client, mode: string | undefined, alias: string | undefined, view: string,
+  project?: Pick<ProjectBox, "path">, orphan?: Pick<OrphanBox, "alias">) {
+  const viewer = viewerOf(client, mode === "owner");
+  if (view === "projects" && project) return { key: `proj:${project.path}`, fetch: () => viewer.peekProject(project.path, alias) };
+  if (view === "orphans" && orphan) return { key: `orph:${orphan.alias}`, fetch: () => viewer.peek(orphan.alias) };
+  return null;
+}
+
 export async function fetchFabric(client: Client, selfAlias: string | undefined, operator = false, ownerView = false): Promise<FabricSnapshot> {
   // Every read in this pass goes through the Viewer. The type has no consume,
   // no send, no register, so the polling loop CANNOT mutate the fabric. The owner's
