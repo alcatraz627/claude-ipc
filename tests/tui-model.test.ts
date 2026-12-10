@@ -661,7 +661,9 @@ describe("the key legend and the dispatcher agree", () => {
     expect(text).not.toContain("every 5s");
     expect(helpLines(5).find(([k]) => k === "D")?.[1]).toContain("start the broker");
     expect(helpLines(5).find(([k]) => k === "r a d s")?.[1]).toContain("decline");
-    for (const key of ["g / G", "pgup / pgdn", "ctrl+d / ctrl+e"]) expect(helpLines(5).map(([k]) => k)).toContain(key);
+    expect(helpLines(5).filter(([, d]) => d.includes("auto every")).length).toBe(1);
+    expect(text).toContain("pgup pgdn");
+    expect(text).toContain("ctrl+d ctrl+e");
   });
 
   test("quitting asks only while a panel holds unsent text", () => {

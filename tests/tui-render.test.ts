@@ -12,6 +12,8 @@ import { cellAtIndex } from "ink-terminal/core";
 import type { Message } from "../src/models.ts";
 import { MailPeek } from "../src/tui/views/browse.tsx";
 import { FooterRow, HeaderRow, fitHints } from "../src/tui/chrome.tsx";
+import { helpLines } from "../src/tui/keys.ts";
+import { Help } from "../src/tui/modals.tsx";
 
 // The renderer's own off-screen paint is not in the package's public exports, so it is
 // loaded by file path (a variable path also keeps tsc from type-checking the package source).
@@ -112,5 +114,17 @@ describe("header and footer rows at 80 columns", () => {
     )[0]!.replace(/\s+/g, " ");
     expect(line).toContain("read-only: @ picks an identity");
     expect(line).toContain("? help · q quit");
+  });
+});
+
+describe("the key legend on a 24-row terminal", () => {
+  test("fits between the header and footer, every line whole", () => {
+    const lines = rows(React.createElement(Help, { cadenceS: 5 }), 80);
+    expect(lines.length).toBeLessThanOrEqual(22); // 24 rows less the header and the footer
+    const text = lines.join("\n");
+    for (const [label, desc] of helpLines(5)) {
+      expect(text).toContain(label);
+      expect(text).toContain(desc);
+    }
   });
 });

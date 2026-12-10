@@ -15,34 +15,27 @@ export interface KeyRow {
 }
 
 export const KEY_ROWS: KeyRow[] = [
-  { label: "tab / 1-5", chars: "\t", desc: "switch view" },
-  { label: "↑↓ / jk", chars: "jk", desc: "move selection" },
-  { label: "g / G", chars: "gG", desc: "first / last row" },
-  { label: "pgup / pgdn", chars: "", desc: "move ten rows" },
+  { label: "tab 1-5", chars: "\t", desc: "switch view" },
+  { label: "↑↓ jk g G", chars: "jkgG", desc: "move · first / last row · pgup pgdn: ten rows" },
   { label: "/", chars: "/", desc: "filter roster / search log (! = regex · esc clears)" },
   { label: "y", chars: "y", desc: "copy menu for the selection" },
   { label: "v", chars: "v", desc: "fabric overview" },
-  { label: "u", chars: "u", desc: "pause / resume the auto-refresh" },
-  { label: "+ / -", chars: "+=-", desc: "slower / faster auto-refresh" },
-  { label: "< / >", chars: "<>", desc: "roster sort: status · seen · alias · owed" },
+  { label: "u + - R", chars: "u+=-R", desc: "pause · slower · faster · refresh now" },
+  { label: "< >", chars: "<>", desc: "roster sort: status · seen · alias · owed" },
   { label: "o", chars: "o", desc: "roster / picker: offline · log: operator bodies" },
-  { label: "f", chars: "f", desc: "inbox: show only what's owed" },
-  { label: "w", chars: "w", desc: "log: wrap rows to full bodies" },
-  { label: "m", chars: "m", desc: "inbox: mark seen (local · never consumes)" },
-  { label: "c / enter", chars: "c", desc: "compose (enter on a peer prefills them)" },
-  { label: "ctrl+d / ctrl+e", chars: "", desc: "compose body: done · open $EDITOR" },
-  { label: "i / →", chars: "i", desc: "focus the inbox pane (esc returns)" },
+  { label: "f w m", chars: "fwm", desc: "inbox: owed only · log: wrap rows · inbox: mark seen" },
+  { label: "c enter", chars: "c", desc: "compose (enter on a peer prefills them)" },
+  { label: "ctrl+d ctrl+e", chars: "", desc: "compose body: done · open $EDITOR" },
+  { label: "i →", chars: "i", desc: "focus the inbox pane (esc returns)" },
   { label: "r a d s", chars: "rads", desc: "inbox: reply · accept (asks first) · decline · snooze" },
-  { label: "R", chars: "R", desc: "refresh now" },
   { label: "@", chars: "@", desc: "act as a different identity" },
   { label: "D", chars: "D", desc: "start the broker (when down)" },
-  { label: "?", chars: "?", desc: "this help" },
-  { label: "q / esc", chars: "qn", desc: "quit · in a panel, close it" },
+  { label: "? q esc", chars: "?qn", desc: "help · quit · close a panel" },
 ];
 
 /** The legend lines, with the refresh cadence the dashboard is actually on. */
 export function helpLines(cadenceS: number): [string, string][] {
-  return KEY_ROWS.map((r): [string, string] => [r.label, r.label === "R" ? `refresh now (auto every ${cadenceS}s)` : r.desc]);
+  return KEY_ROWS.map((r): [string, string] => [r.label, r.chars.includes("R") ? `${r.desc} (auto every ${cadenceS}s)` : r.desc]);
 }
 
 /** Footer hints per view, most important first; the footer drops from the end. */

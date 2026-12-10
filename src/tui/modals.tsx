@@ -14,10 +14,10 @@ import { helpLines } from "./keys.ts";
 import { STATUS_COLOR, STATUS_GLYPH, theme } from "./theme.ts";
 import { TextField } from "./widgets/TextField.tsx";
 
-function Frame({ title, children }: { title: string; children: React.ReactNode }) {
+function Frame({ title, children, tight }: { title: string; children: React.ReactNode; tight?: boolean }) {
   return (
     <Box flexDirection="column" alignItems="center" justifyContent="center" flexGrow={1}>
-      <Box flexDirection="column" borderStyle="round" borderColor={theme.accent} paddingX={2} paddingY={1} minWidth={50}>
+      <Box flexDirection="column" borderStyle="round" borderColor={theme.accent} paddingX={2} paddingY={tight ? 0 : 1} minWidth={50}>
         <Text bold color={theme.accent}>
           {title}
         </Text>
@@ -226,20 +226,19 @@ export function PasswordInput({
   );
 }
 
+/** The key legend. It is `tight` and one line per row so it fits a 24-row terminal under the header and footer. */
 export function Help({ cadenceS }: { cadenceS: number }) {
   return (
-    <Frame title="keys">
-      <Box flexDirection="column" marginTop={1}>
+    <Frame title="keys" tight>
+      <Box flexDirection="column">
         {helpLines(cadenceS).map(([k, desc]) => (
-          <Text key={k}>
+          <Text key={k} wrap="truncate-end">
             <Text bold color={theme.accent}>
-              {k.padEnd(12)}
+              {k.padEnd(15)}
             </Text>
             <Text>{desc}</Text>
           </Text>
         ))}
-      </Box>
-      <Box marginTop={1}>
         <Text dim>esc / ? close</Text>
       </Box>
     </Frame>
