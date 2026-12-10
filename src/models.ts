@@ -38,6 +38,8 @@ export interface ContextPtr {
   // A card the owner wrote away from the terminal, with its signature when it has one.
   // Rides here for the same reason the quote does: no schema change in any backend.
   card?: OwnerCard;
+  /** Parent resolved by the broker from the stored conversation. */
+  cardParent?: { id: string; firstLine: string; conversationId: string };
   // A signed card an agent forwarded with its own note. The body is the agent's words; the
   // owner's signed text lives only inside the card, so the two never mix.
   relayedCard?: RelayedCard;

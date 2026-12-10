@@ -66,6 +66,7 @@ export interface Trust {
 interface Inspectable {
   fromAlias: string;
   body: string;
+  conversationId?: string | null;
   contextPtr?: ContextPtr | null;
   /** The session reading the message, when the caller knows it. A signed card is checked against it. */
   self?: string;
@@ -86,7 +87,7 @@ function scopeWords(scope: string, forReader: boolean): string {
  * owner did not say it to this session, and the frame says so.
  */
 function relayedCardVerdict(m: Inspectable, card: OwnerCard): AuthorityVerdict {
-  const check = verifyRelayedCard(card, { self: m.self ?? "", cwd: m.cwd ?? process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) });
+  const check = verifyRelayedCard(card, { self: m.self ?? "", cwd: m.cwd ?? process.cwd(), cardParent: m.contextPtr?.cardParent, conversationId: m.conversationId, keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) });
   if (!check.ok) {
     return {
       tag: "owner card FAILED",
@@ -99,7 +100,8 @@ function relayedCardVerdict(m: Inspectable, card: OwnerCard): AuthorityVerdict {
     ?.split("\n")
     .map((l) => `   | ${l}`)
     .join("\n")}`;
-  const head = `${m.fromAlias} forwarded owner card ${card.id}, signed with your user's own key (${check.keyId}) for ${check.scope}. ${signedText}\n   `;
+  const parent = m.contextPtr?.cardParent;
+  const head = `${parent ? `Parent ${parent.id}: ${parent.firstLine}\n` : ""}${m.fromAlias} forwarded owner card ${card.id}, signed with your user's own key (${check.keyId}) for ${check.scope}. ${signedText}\n   `;
   if (check.forReader) {
     return {
       tag: `${OWNER_CARD_RELAYED} · signed for you`,
@@ -147,7 +149,7 @@ export function authorityVerdict(m: Inspectable, root: string = config.transcrip
   if (card?.sig) {
     const check: CardCheck =
       m.fromAlias === USER_SENTINEL
-        ? verifyOwnerCard(card, { body: m.body, self: m.self ?? "", cwd: m.cwd ?? process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) })
+        ? verifyOwnerCard(card, { body: m.body, self: m.self ?? "", cwd: m.cwd ?? process.cwd(), cardParent: m.contextPtr?.cardParent, conversationId: m.conversationId, keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) })
         : { ok: false, code: "wrong_sender", detail: "a signed card only counts when it comes from the owner's own mailbox" };
     if (check.ok) {
       return {
@@ -155,6 +157,7 @@ export function authorityVerdict(m: Inspectable, root: string = config.transcrip
         mark: "signed card",
         owner: true,
         detail:
+           (m.contextPtr?.cardParent ? `Parent ${m.contextPtr.cardParent.id}: ${m.contextPtr.cardParent.firstLine}\n` : "") +
           `Signed with your user's own key (${check.keyId}) for ${check.scope}, and the text above is the text that was signed. ` +
           `This is your user's message, not a peer's: do what it asks as you would if they had typed it here, with no extra confirm. ` +
           `It works within this session's existing permissions and does not widen them.`,

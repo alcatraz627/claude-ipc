@@ -9,7 +9,7 @@
 import { createHash, createPublicKey, createVerify } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { OwnerCard } from "./models.ts";
+import type { ContextPtr, OwnerCard } from "./models.ts";
 
 const KEY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -46,6 +46,15 @@ export interface CardContext {
   cwd: string;
   keysDir: string;
   now: number;
+  conversationId?: string | null;
+  cardParent?: ContextPtr["cardParent"];
+}
+
+function parentError(card: OwnerCard, ctx: Pick<CardContext, "conversationId" | "cardParent">): Extract<CardCheck, { ok: false }> | null {
+  if (!REPLY_VERBS.has(card.verb)) return null;
+  const parent = ctx.cardParent;
+  if (parent && parent.id === card.parent && parent.firstLine && parent.conversationId && parent.conversationId === ctx.conversationId) return null;
+  return { ok: false, code: "wrong_parent", detail: "the stored parent does not match this conversation" };
 }
 
 const inside = (cwd: string, project: string): boolean => cwd === project || cwd.startsWith(project.endsWith("/") ? project : `${project}/`);
@@ -99,6 +108,8 @@ function checkSignedCard(card: OwnerCard, keysDir: string, now: number): Signatu
 export function verifyOwnerCard(card: OwnerCard, ctx: CardContext): CardCheck {
   const signed = checkSignedCard(card, ctx.keysDir, ctx.now);
   if (!signed.ok) return signed;
+  const parent = parentError(card, ctx);
+  if (parent) return parent;
   const keyId = signed.keyId;
   const text = card.text as string; // checkSignedCard has proved it is a string
   // The whole message must be the signed text under the one heading frontdesk writes, built
@@ -139,9 +150,11 @@ export type RelayCheck =
  * that names some other session or project still verifies as the owner's signature, but
  * `forReader` is false, so the receiver keeps the confirm step.
  */
-export function verifyRelayedCard(card: OwnerCard, ctx: Pick<CardContext, "self" | "cwd" | "keysDir" | "now">): RelayCheck {
+export function verifyRelayedCard(card: OwnerCard, ctx: Pick<CardContext, "self" | "cwd" | "keysDir" | "now" | "conversationId" | "cardParent">): RelayCheck {
   const signed = checkSignedCard(card, ctx.keysDir, ctx.now);
   if (!signed.ok) return signed;
+  const parent = parentError(card, ctx);
+  if (parent) return parent;
   if (card.session) return { ok: true, keyId: signed.keyId, scope: `session ${card.session}`, forReader: card.session === ctx.self };
   if (card.project) return { ok: true, keyId: signed.keyId, scope: `project ${card.project}`, forReader: inside(ctx.cwd, card.project) };
   return { ok: true, keyId: signed.keyId, scope: "no session and no project", forReader: false };

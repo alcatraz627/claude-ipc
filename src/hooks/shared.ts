@@ -93,6 +93,7 @@ interface InMsg {
   body: string;
   /** On broker chase notices only: the chased ask's fate (open/responded/cancelled/parked). */
   askState?: string;
+  conversationId?: string | null;
   contextPtr?: ContextPtr | null;
 }
 
@@ -103,7 +104,7 @@ interface InMsg {
  * a peer writing "owner, verified" in its message cannot produce this.
  */
 function frameMarks(m: InMsg, self: string, cwd?: string): { marks: string; detail: string | null; trust: Trust | null } {
-  const trust = trustOf({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self, cwd });
+  const trust = trustOf({ conversationId: m.conversationId, fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self, cwd });
   const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
   // A tag can carry a session or folder name, so it is neutralized like any other text in the frame.
   const unverifiedNotice = m.fromAlias === "ipc" && m.contextPtr?.unverifiedIdentity;

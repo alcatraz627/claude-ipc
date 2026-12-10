@@ -1,4 +1,3 @@
-import { withoutRole } from "../models.ts";
 /**
  * Turns a wire request into an effect on storage + registry, and a response.
  *
@@ -12,7 +11,7 @@ import { join } from "node:path";
 import { sanitizeAlias } from "../aliasStore.ts";
 import { ttyForPid } from "../badge.ts";
 import { config } from "../config.ts";
-import { makeMessage, type ContextPtr, type OwnerCard, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
+import { makeMessage, withoutRole, type ContextPtr, type OwnerCard, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
 import {
   isProjectAddress,
   normalizeProjectPath,
@@ -473,7 +472,7 @@ export class Router {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
     // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.
-    const { unverifiedIdentity: _forged, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
+    const { unverifiedIdentity: _forged, cardParent: _parent, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
     const senderPtr = a.contextPtr ? (given as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
@@ -499,7 +498,22 @@ export class Router {
     // origin's conversationId — and any follow-ups share one thread key that
     // history can filter on. An explicit id from the caller always wins.
     const opensThread = a.to !== "*" && (a.kind === "query" || a.kind === "request");
-    const conversationId = a.conversationId ?? (opensThread ? `conv-${id}` : null);
+    let conversationId = a.conversationId ?? (opensThread ? `conv-${id}` : null);
+    const card = contextPtr?.card ?? contextPtr?.relayedCard?.card;
+    if (card?.sig && (card.verb === "answer" || card.verb === "followup")) {
+      if (!card.parent) return fail("bad_args", "a signed reply needs its parent");
+      const question = this.backend.get(card.parent);
+      const parents = question && question.toAlias === "user" && (question.kind === "query" || question.kind === "request")
+        ? [question]
+        : this.backend.history({ peer: "user" }).filter((m) => m.fromAlias === "user" && m.contextPtr?.card?.id === card.parent);
+      const parent = parents.length === 1 ? parents[0] : undefined;
+      if (!parent?.conversationId || (a.conversationId != null && a.conversationId !== parent.conversationId)) {
+        return fail("bad_args", "the conversation must match the signed reply's stored parent");
+      }
+      conversationId = parent.conversationId;
+      const firstLine = (parent.contextPtr?.card?.text ?? parent.body).trim().split(/\r?\n/, 1)[0] ?? "";
+      contextPtr!.cardParent = { id: card.parent, firstLine, conversationId };
+    }
     const msg = makeMessage({
       id,
       kind: a.kind,

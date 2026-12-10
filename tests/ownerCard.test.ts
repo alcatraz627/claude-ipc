@@ -49,11 +49,11 @@ function card(over: Partial<OwnerCard> = {}, key: KeyObject = priv): OwnerCard {
   const c: OwnerCard = { id: "c1", verb: "task", project: null, session: "me", text: "merge the retry branch", created: NOW, expires: NOW + 3600, nonce: "n1", sig: null, ...over };
   return { ...c, sig: { key_id: "day", alg: "ES256", value: createSign("SHA256").update(cardSignedBytes(c), "utf8").sign(key).toString("base64") } };
 }
-const ptr = (c: OwnerCard): ContextPtr => ({ sessionId: "svc:user", transcriptPath: "", cwd: "/", card: c });
+const ptr = (c: OwnerCard): ContextPtr => ({ ...(c.parent ? { cardParent: { id: c.parent, firstLine: "Original request", conversationId: "thread" } } : {}), sessionId: "svc:user", transcriptPath: "", cwd: "/", card: c });
 const bodyOf = (c: OwnerCard): string => `Owner card ${c.id} (${c.verb})${typeof c.project === "string" ? ` for ${c.project.split("/").pop()}` : ""}\n\n${c.text}`;
 const verdict = (c: OwnerCard, over: { from?: string; body?: string; self?: string; cwd?: string } = {}) =>
-  authorityVerdict({ fromAlias: over.from ?? "user", body: over.body ?? bodyOf(c), contextPtr: ptr(c), self: over.self ?? "me", cwd: over.cwd ?? "/work/alpha" });
-const msg = (c: OwnerCard, over: Record<string, unknown> = {}) => ({ id: "msg-1", kind: "request", fromAlias: "user", toAlias: "me", body: bodyOf(c), ts: NOW, contextPtr: ptr(c), ...over }) as any;
+  authorityVerdict({ conversationId: "thread", fromAlias: over.from ?? "user", body: over.body ?? bodyOf(c), contextPtr: ptr(c), self: over.self ?? "me", cwd: over.cwd ?? "/work/alpha" });
+const msg = (c: OwnerCard, over: Record<string, unknown> = {}) => ({ id: "msg-1", conversationId: "thread", kind: "request", fromAlias: "user", toAlias: "me", body: bodyOf(c), ts: NOW, contextPtr: ptr(c), ...over }) as any;
 
 describe("a card the owner signed", () => {
   test("is shown as the owner's message, with no confirm and no peer warning", () => {
@@ -233,11 +233,23 @@ describe("a card survives the trip through the broker", () => {
         await client.register("me", { sessionId: "sid-me", cwd: "/work/alpha", pid: process.pid });
         await client.unlockOwner("owner-pw");
         await client.register("user", { sessionId: "svc:user", cwd: "/", pid: process.pid, service: true });
-        const c = card();
-        await client.send({ from: "user", to: "me", kind: "request", body: bodyOf(c), contextPtr: ptr(c) });
+        const c = card({ text: "Review item one\nInternal detail" });
+        const root = await client.send({ from: "user", to: "me", kind: "request", body: bodyOf(c), contextPtr: ptr(c) });
         const box = await client.check("me", false);
         const got = (box.messages ?? box)[0];
         expect(got.contextPtr.card).toEqual(c);
+        for (const verb of ["answer", "followup"]) {
+          const reply = card({ id: "reply-" + verb, verb, parent: c.id, text: "Yes, that works" });
+          const send = (conversationId: string) => client.send({ from: "user", to: "me", kind: "inform",
+            body: reply.text, conversationId, contextPtr: ptr(reply) });
+          await expect(send("unrelated")).rejects.toThrow(/conversation/);
+          await send(root.conversationId);
+          const messages = (await client.check("me")).messages;
+          const rendered = formatMessages([messages.at(-1)], "me");
+          expect(rendered).toContain("Parent c1: Review item one");
+          expect(rendered).toContain("owner, verified");
+          expect(rendered).not.toContain("Internal detail");
+        }
         expect(authorityVerdict({ fromAlias: got.fromAlias, body: got.body, contextPtr: got.contextPtr, self: "me" })?.tag).toBe("owner card verified");
       } finally {
         broker.stop?.();
@@ -251,7 +263,7 @@ describe("a card survives the trip through the broker", () => {
 // must still be checked by the receiver, and the peer's words must never borrow it.
 const relayPtr = (c: OwnerCard, over: Partial<ContextPtr> = {}): ContextPtr => ({ sessionId: "sid-peer", transcriptPath: "", cwd: "/", relayedCard: { card: c, via: "msg-src" }, ...over });
 const relayed = (c: OwnerCard, over: { from?: string; note?: string; self?: string; cwd?: string; ptr?: ContextPtr } = {}) =>
-  authorityVerdict({ fromAlias: over.from ?? "desk-ui", body: over.note ?? "passing this on", contextPtr: over.ptr ?? relayPtr(c), self: over.self ?? "me", cwd: over.cwd ?? "/work/alpha" });
+  authorityVerdict({ conversationId: "thread", fromAlias: over.from ?? "desk-ui", body: over.note ?? "passing this on", contextPtr: over.ptr ?? relayPtr(c), self: over.self ?? "me", cwd: over.cwd ?? "/work/alpha" });
 const relayMsg = (c: OwnerCard, over: Record<string, unknown> = {}) =>
   ({ id: "msg-7", kind: "request", fromAlias: "desk-ui", toAlias: "me", body: "passing this on", ts: NOW, contextPtr: relayPtr(c), ...over }) as any;
 

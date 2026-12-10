@@ -10,7 +10,7 @@ import { ownerTerminalStamp, TIER_RULE, trustOf, USER_SENTINEL } from "./authori
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
 import { cardLines, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
-import { humanAge, type ContextPtr, type Grant, type OwnerCard } from "./models.ts";
+import { humanAge, type ContextPtr, type Grant, type RegistryEntry, type OwnerCard } from "./models.ts";
 import { monitorSnapshot } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
 import { verifyOwnerCard, verifyRelayedCard } from "./ownerCard.ts";
@@ -26,9 +26,9 @@ import { resolveSessionPid } from "./sessionPid.ts";
  * would break the wake loop.
  */
 export function railIfPeerMail(box: unknown): void {
-  const msgs = (box as { messages?: { id?: string; kind?: string; fromAlias?: string; toAlias?: string; body?: string; contextPtr?: ContextPtr | null }[] })?.messages ?? [];
+  const msgs = (box as { messages?: { id?: string; kind?: string; fromAlias?: string; toAlias?: string; body?: string; conversationId?: string | null; contextPtr?: ContextPtr | null }[] })?.messages ?? [];
   for (const m of msgs) {
-    const trust = trustOf({ fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
+    const trust = trustOf({ conversationId: m.conversationId, fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
     // A plain colleague's mail is the default and says nothing here; the rest name their tier.
     if (trust && (trust.tier !== "colleague" || trust.coordinator || trust.detail)) {
       const rule = TIER_RULE[trust.coordinator ? "coordinator" : trust.tier];
@@ -58,8 +58,8 @@ type CardVerdict =
   | { ok: false; relayed: boolean; code: string; detail: string };
 
 /** Check the card a message carries, the way a receiver reading it now would. A relayed card is judged on its signature, key, expiry and scope. */
-function verifyCardMessage(m: { fromAlias: string; body?: string; contextPtr?: ContextPtr | null }, self: string): CardVerdict {
-  const ctx = { self, cwd: process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) };
+function verifyCardMessage(m: { fromAlias: string; body?: string; conversationId?: string | null; contextPtr?: ContextPtr | null }, self: string): CardVerdict {
+  const ctx = { self, cardParent: m.contextPtr?.cardParent, conversationId: m.conversationId, cwd: process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) };
   const relayed = m.contextPtr?.relayedCard;
   if (relayed) {
     const c = verifyRelayedCard(relayed.card, ctx);
@@ -755,7 +755,7 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
             console.error(`--card forwards a card as yourself. The owner's own sends do not need it. NOTHING WAS SENT.`);
             return 2;
           }
-          let st: { message?: { fromAlias: string; bodyHidden?: boolean; contextPtr?: ContextPtr | null } };
+          let st: { message?: { fromAlias: string; conversationId?: string | null; bodyHidden?: boolean; contextPtr?: ContextPtr | null } };
           try {
             st = await client.status(flags.card, from, false);
           } catch (e) {
@@ -776,7 +776,7 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
             console.error(`--card: ${flags.card} carries no signed card from the owner. NOTHING WAS SENT.`);
             return 2;
           }
-          const check = verifyRelayedCard(card, { self: to, cwd: process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) });
+          const check = verifyRelayedCard(card, { conversationId: st.message.conversationId, cardParent: sp?.cardParent, self: to, cwd: process.cwd(), keysDir: config.ownerKeysDir, now: Math.floor(Date.now() / 1000) });
           if (!check.ok) {
             console.error(`--card: that card does not verify here (${check.code}: ${check.detail}). NOTHING WAS SENT.`);
             return 2;
