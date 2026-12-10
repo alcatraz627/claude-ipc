@@ -7,6 +7,7 @@ import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { Client } from "../src/client.ts";
+import { formatMessages } from "../src/hooks/shared.ts";
 import { config } from "../src/config.ts";
 import type { RegistryEntry } from "../src/models.ts";
 import { PROTOCOL_VERSION, type Request } from "../src/protocol.ts";
@@ -156,6 +157,25 @@ describe("tokens are mandatory: no token on record, no send, reply or cancel", (
     expect(roleOf(fresh)).toBeUndefined();
     expect(roleOf(fresh, { sessionId: "", transcriptPath: "", cwd: "", coordinator: { project: "/p" } })).toBeUndefined(); // a claimed role is dropped
     void workerTok;
+  });
+
+  test("grace cancellation and project pass notices identify the unverified actor", () => {
+    const { router, backend, bobToken } = setup(2000);
+    const send = (from: string, to: string, token?: string) => {
+      const result = router.handle(req("send", { from, to, kind: "request", body: "review" }, token));
+      if (!result.ok) throw Error(result.error.code);
+      return (result.result as { msgId: string }).msgId;
+    };
+    const personal = send("legacy", "bob");
+    router.handle(req("deliver", { alias: "bob" }, bobToken));
+    expect(router.handle(req("cancel", { corrId: personal })).ok).toBe(true);
+    const project = send("bob", "proj:/l", bobToken);
+    expect(router.handle(req("decline", { from: "legacy", msgId: project })).ok).toBe(true);
+    for (const id of [personal, project]) {
+      const notice = backend.pending("bob").find((m) => m.fromAlias === "ipc" && m.corrId === id);
+      expect(notice?.contextPtr?.unverifiedIdentity).toBe(true);
+      expect(formatMessages([notice!], "bob")).toContain("unverified actor");
+    }
   });
 
   test("inside the grace window a token-less send arrives stamped unverified identity", () => {

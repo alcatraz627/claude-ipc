@@ -1147,6 +1147,7 @@ export class Router {
             (a.reason ? `: ${a.reason}` : "") +
             `. It was addressed to ${projectPath(origin.toAlias)}, not to them, so it stays open for the others.`,
           conversationId: origin.conversationId,
+          contextPtr: this.identityStamp(actor),
         });
         this.backend.append(note);
         this.backend.enqueue(note.id, origin.fromAlias);
@@ -1223,6 +1224,7 @@ export class Router {
             `[claude-ipc] CANCELLED — ${origin.fromAlias} withdrew ${origin.kind} ${a.corrId}; no reply is owed. ` +
             `A reply to it now would be refused.`,
           conversationId: origin.conversationId,
+          contextPtr: this.identityStamp(actor),
         });
         this.backend.append(note);
         this.backend.enqueue(note.id, d.toAlias);

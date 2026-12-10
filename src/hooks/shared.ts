@@ -106,7 +106,8 @@ function frameMarks(m: InMsg, self: string, cwd?: string): { marks: string; deta
   const trust = trustOf({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self, cwd });
   const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
   // A tag can carry a session or folder name, so it is neutralized like any other text in the frame.
-  const marks = [...(isService ? ["service"] : []), ...(trust ? [neutralizeFrame(trust.tag)] : [])].map((w) => ` · ${w}`).join("");
+  const unverifiedNotice = m.fromAlias === "ipc" && m.contextPtr?.unverifiedIdentity;
+  const marks = [...(unverifiedNotice ? ["unverified actor"] : []), ...(isService ? ["service"] : []), ...(trust ? [neutralizeFrame(trust.tag)] : [])].map((w) => ` · ${w}`).join("");
   return { marks, detail: trust?.detail ? neutralizeFrame(trust.detail) : null, trust };
 }
 
