@@ -660,6 +660,8 @@ export class Router {
     return messages.map((message) => {
       const m = this.deliveryRole(message, recipient);
       if (m.fromAlias !== "ipc" || !m.corrId || m.terminal !== false) return m;
+      const legacyNudge = m.op === null && (m.body.startsWith("[claude-ipc] NUDGE —") || m.body.startsWith("[claude-ipc] LAST CALL —"));
+      if (m.op !== "nudge" && !legacyNudge) return m;
       const a = this.backend.getAwaiting(m.corrId);
       const askState = !a || !a.closed ? "open" : (a.closedReason ?? "parked");
       return { ...m, askState };

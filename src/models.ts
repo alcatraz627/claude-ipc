@@ -11,7 +11,7 @@ import type { OwnerQuote } from "./ownerProof.ts";
 export type Kind = "inform" | "query" | "request" | "response";
 export type Status = "ok" | "error";
 export type ErrorCode = "timeout" | "no_peer" | "declined" | "ghosted" | "internal";
-export type ControlOp = "register" | "heartbeat" | "leave" | "cancel";
+export type ControlOp = "register" | "heartbeat" | "leave" | "cancel" | "nudge";
 export type DeliveredVia = "channel" | "hook" | "resume" | "pull" | null;
 
 /** Per-recipient delivery lifecycle. Lives on Delivery, never on Message. */

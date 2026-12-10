@@ -163,6 +163,7 @@ export function sweepReplyDeadlines(
         status: "ok",
         errorCode: null,
         terminal,
+        op: terminal ? null : "nudge",
         body,
         conversationId: origin.conversationId,
       });

@@ -174,10 +174,14 @@ describe("tokens are mandatory: no token on record, no send, reply or cancel", (
     const personal = send("legacy", "bob");
     router.handle(req("deliver", { alias: "bob" }, bobToken));
     expect(router.handle(req("cancel", { corrId: personal })).ok).toBe(true);
+    const delivery = router.handle(req("deliver", { alias: "bob" }, bobToken)) as { result: { messages: Parameters<typeof formatMessages>[0] } };
+    const rendered = formatMessages(delivery.result.messages, "bob");
+    expect(rendered).toContain("CANCELLED");
+    expect(rendered).toContain("unverified actor");
     const project = send("bob", "proj:/l", bobToken);
     expect(router.handle(req("decline", { from: "legacy", msgId: project })).ok).toBe(true);
     for (const id of [personal, project]) {
-      const notice = backend.pending("bob").find((m) => m.fromAlias === "ipc" && m.corrId === id);
+      const notice = backend.history({ peer: "bob" }).find((m) => m.fromAlias === "ipc" && m.corrId === id);
       expect(notice?.contextPtr?.unverifiedIdentity).toBe(true);
       expect(formatMessages([notice!], "bob")).toContain("unverified actor");
     }
