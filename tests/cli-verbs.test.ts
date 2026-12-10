@@ -163,6 +163,63 @@ describe("CLI verbs: show / owed / feedback", () => {
     });
   }
 
+  test("compose asks on stderr, shows what it will send, and sends only on a yes", async () => {
+    const c = new Client(sock);
+    const me = uniq("cv-cm");
+    const peer = uniq("cv-cp");
+    await c.register(me, { sessionId: uniq("sid"), cwd: "/me" });
+    await c.register(peer, { sessionId: uniq("sid"), cwd: "/p" });
+    const answers = (a: string[]) => async () => a.shift() ?? null;
+    const asked: string[] = [];
+    const script = (a: string[]) => {
+      const next = answers(a);
+      return async (q: string) => {
+        asked.push(q);
+        return next();
+      };
+    };
+    // the numbering follows the live list the CLI prints
+    const live = (await c.list()).peers.filter((p: { status: string }) => p.status !== "offline").map((p: { alias: string }) => p.alias);
+    const pick = String(live.indexOf(peer) + 1);
+    expect(pick).not.toBe("0");
+
+    // an empty note is refused before the confirm, and nothing is sent
+    expect(await run(["compose", "--from", me], { socketPath: sock, ask: script([pick, "", ""]) })).toBe(2);
+    expect(errs.join("\n")).toContain("note empty · nothing sent");
+    expect((await c.count(peer)).count).toBe(0);
+
+    // a no at the confirm sends nothing
+    errs = [];
+    expect(await run(["compose", "--from", me], { socketPath: sock, ask: script([pick, "query", "which port?", "n"]) })).toBe(1);
+    expect(errs.join("\n")).toContain("not sent");
+    expect((await c.count(peer)).count).toBe(0);
+
+    // a yes sends; the list, prompts and preview are on stderr, the result alone on stdout
+    errs = [];
+    lines = [];
+    asked.length = 0;
+    expect(await run(["compose", "--from", me], { socketPath: sock, ask: script([pick, "", "the build is green", "y"]) })).toBe(0);
+    expect(asked).toEqual(["to #: ", "kind inform|query|request [inform]: ", "note: ", "send? [y/N]: "]);
+    expect(errs.join("\n")).toContain(`${me} → ${peer} · inform\nthe build is green`);
+    expect(errs.join("\n")).toContain(`[${pick}] ${peer}`);
+    expect(lines.join("\n")).toContain("msgId");
+    expect(lines.join("\n")).not.toContain("live peers");
+    expect((await c.count(peer)).count).toBe(1);
+  });
+
+  test("compose from a bare shell names the one fix", async () => {
+    const saved = [process.env.CLAUDE_CODE_SESSION_ID, process.env.CLAUDE_IPC_ALIAS];
+    delete process.env.CLAUDE_CODE_SESSION_ID;
+    delete process.env.CLAUDE_IPC_ALIAS;
+    try {
+      expect(await run(["compose"], { socketPath: sock })).toBe(2);
+      expect(errs.join("\n")).toBe("no sender · claude-ipc compose --from <alias>");
+    } finally {
+      if (saved[0] !== undefined) process.env.CLAUDE_CODE_SESSION_ID = saved[0];
+      if (saved[1] !== undefined) process.env.CLAUDE_IPC_ALIAS = saved[1];
+    }
+  });
+
   test("grant, grants and revoke run from the owner's shell and are refused in an agent's", async () => {
     const owner = { socketPath: sock, askPassword: async () => "owner-pw" };
     const saved = { id: process.env.CLAUDE_CODE_SESSION_ID, cc: process.env.CLAUDECODE };

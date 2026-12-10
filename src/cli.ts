@@ -5,6 +5,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { readAliasForSession, writeAliasForSession } from "./aliasStore.ts";
 import { ownerTerminalStamp, TIER_RULE, trustOf, USER_SENTINEL } from "./authority.ts";
 import { BrokerError, Client } from "./client.ts";
@@ -406,7 +407,10 @@ export function withinOneEdit(a: string, b: string): boolean {
 
 class OwnerPromptError extends Error {}
 
-export async function run(argv: string[], opts: { socketPath?: string; askPassword?: () => Promise<string | null> } = {}): Promise<number> {
+export async function run(
+  argv: string[],
+  opts: { socketPath?: string; askPassword?: () => Promise<string | null>; ask?: (question: string) => Promise<string | null> } = {},
+): Promise<number> {
   const { cmd, positional, flags, help, badOptions } = parse(argv);
   const client = new Client(opts.socketPath ?? config.socketPath);
   // Small output goes through console.log (test-capturable, human-normal). A
@@ -1559,13 +1563,11 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
         // compose die with not_registered under strict mode, after the whole prompt chain.
         const cfrom = flags.from ? String(flags.from) : resolveSelfAlias();
         if (!cfrom) {
-          console.error(
-            "compose can't tell who's sending — register this session first, or pass --from <alias>.",
-          );
+          console.error("no sender · claude-ipc compose --from <alias>");
           return 2;
         }
-        if (!process.stdin.isTTY) {
-          console.error("compose is interactive and needs a terminal. Use: claude-ipc send --to <alias> \"<message>\"");
+        if (!opts.ask && !process.stdin.isTTY) {
+          console.error('no terminal · claude-ipc send --to <alias> "<message>"');
           return 2;
         }
         const peers = (await client.list()).peers as { alias: string; cwd: string; status: string }[];
@@ -1574,20 +1576,42 @@ export async function run(argv: string[], opts: { socketPath?: string; askPasswo
           out("no live peers to send to");
           return 0;
         }
-        out("Live peers:");
-        live.forEach((p, i) => out(`  [${i + 1}] ${p.alias}  (${p.cwd})`));
-        const target = live[Number(prompt("target #: ")) - 1];
-        if (!target) {
-          console.error("invalid selection");
-          return 2;
+        // Every prompt and the list go to stderr: stdout stays the send result, so a redirect holds only that.
+        const asker = opts.ask ? null : createInterface({ input: process.stdin, output: process.stderr });
+        const ask = (q: string): Promise<string | null> =>
+          opts.ask ? opts.ask(q) : new Promise((resolve) => {
+            asker!.once("close", () => resolve(null));
+            asker!.question(q, resolve);
+          });
+        try {
+          console.error("live peers");
+          live.forEach((p, i) => console.error(`  [${i + 1}] ${p.alias}  (${p.cwd})`));
+          const target = live[Number(await ask("to #: ")) - 1];
+          if (!target) {
+            console.error("no such peer · nothing sent");
+            return 2;
+          }
+          const kindAnswer = ((await ask("kind inform|query|request [inform]: ")) ?? "").trim() || "inform";
+          if (kindAnswer !== "inform" && kindAnswer !== "query" && kindAnswer !== "request") {
+            console.error(`kind ${kindAnswer} is not inform, query or request · nothing sent`);
+            return 2;
+          }
+          const body = ((await ask("note: ")) ?? "").trim();
+          if (!body) {
+            console.error("note empty · nothing sent");
+            return 2;
+          }
+          console.error(`${cfrom} → ${target.alias} · ${kindAnswer}\n${body}`);
+          const yes = ((await ask("send? [y/N]: ")) ?? "").trim().toLowerCase();
+          if (yes !== "y" && yes !== "yes") {
+            console.error("not sent");
+            return 1;
+          }
+          out(await client.send({ from: cfrom, to: target.alias, kind: kindAnswer, body, contextPtr: ownerTerminalStamp(cfrom) }));
+          return 0;
+        } finally {
+          asker?.close();
         }
-        const kind = (prompt("kind [inform|query|request] (inform): ") || "inform") as
-          | "inform"
-          | "query"
-          | "request";
-        const body = prompt("notes: ") ?? "";
-        out(await client.send({ from: cfrom, to: target.alias, kind, body, contextPtr: ownerTerminalStamp(cfrom) }));
-        return 0;
       }
       case "-i":
       case "interactive": {
