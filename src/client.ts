@@ -303,6 +303,16 @@ export class Client {
   asksAll(): Promise<any> {
     return this.call("asks", {});
   }
+  // Grants change only with the owner token, which is the `user` name's token file.
+  grant(alias: string, project: string): Promise<any> {
+    return this.call("grant", { alias, role: "coordinator", project }, "user");
+  }
+  revoke(alias: string, project?: string): Promise<any> {
+    return this.call("revoke", { alias, role: "coordinator", ...(project ? { project } : {}) }, "user");
+  }
+  grants(): Promise<any> {
+    return this.call("grants", {});
+  }
   prune(offlineForS?: number): Promise<any> {
     return this.call("prune", { offlineForS });
   }

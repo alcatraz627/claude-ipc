@@ -193,6 +193,15 @@ function backendSuite(name: string, make: () => StorageBackend): void {
       expect(db.loadRegistry()).toEqual([e]);
     });
 
+    test("grants round-trip apart from the registry snapshot", () => {
+      const g = { alias: "coord", role: "coordinator" as const, project: "/p", grantedAt: 7 };
+      db.saveGrants([g]);
+      db.saveRegistry([]); // a roster wipe leaves the owner's grants alone
+      expect(db.loadGrants()).toEqual([g]);
+      db.saveGrants([]);
+      expect(db.loadGrants()).toEqual([]);
+    });
+
     test("history filters by peer, since, and conversation, ordered by ts", () => {
       db.append(m("h1", { fromAlias: "A", toAlias: "B", ts: 10 }));
       db.append(m("h2", { fromAlias: "C", toAlias: "D", ts: 20 }));

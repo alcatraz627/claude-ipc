@@ -4,7 +4,7 @@
  * mutable state lives in the delivery and awaiting records.
  */
 
-import type { Awaiting, Delivery, Message, RegistryEntry } from "../models.ts";
+import type { Awaiting, Delivery, Grant, Message, RegistryEntry } from "../models.ts";
 
 export interface StorageBackend {
   // messages — immutable facts
@@ -72,6 +72,10 @@ export interface StorageBackend {
   // registry warm-restart snapshot
   saveRegistry(entries: RegistryEntry[]): void;
   loadRegistry(): RegistryEntry[];
+
+  // The owner's grants, kept apart from the roster so pruning or releasing a row never drops one.
+  saveGrants(grants: Grant[]): void;
+  loadGrants(): Grant[];
 
   // audit
   history(q: { peer?: string; since?: number; conversationId?: string }): Message[];

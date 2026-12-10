@@ -44,6 +44,9 @@ export interface ContextPtr {
   // Set by the broker, never the sender: this message went through the token grace window,
   // so nothing proved who sent it.
   unverifiedIdentity?: boolean;
+  // Set by the broker, never the sender: the sender holds the owner's coordinator grant
+  // for the project the recipient works in.
+  coordinator?: { project: string };
 }
 
 /** A signed owner card forwarded by a peer, plus the id of the message it was copied from. */
@@ -152,6 +155,20 @@ export interface RegistryEntry {
   // sent over the wire except in the register response to the owner — strip it
   // from list/get/status responses. Null on legacy entries from before tokens.
   token: string | null;
+}
+
+/**
+ * A role the owner gave one agent name for one project.
+ *
+ * It belongs to the alias, not to the session or its token, so a successor that takes
+ * the same name after /clear, a catch-up in a new session, or a broker restart keeps it.
+ * Only the owner token adds or removes one.
+ */
+export interface Grant {
+  alias: string;
+  role: "coordinator";
+  project: string;
+  grantedAt: number;
 }
 
 /** A compact human duration for a span of seconds: "45s", "12m", "3h", "2d". */

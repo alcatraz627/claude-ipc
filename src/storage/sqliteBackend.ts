@@ -11,6 +11,7 @@ import type {
   Delivery,
   DeliveryState,
   ErrorCode,
+  Grant,
   Kind,
   Message,
   RegistryEntry,
@@ -57,6 +58,11 @@ CREATE TABLE IF NOT EXISTS address_seq (address TEXT PRIMARY KEY, seq INTEGER);
 -- inherited mail folds the countermanded arc. Advisory — display, not delivery.
 CREATE TABLE IF NOT EXISTS supersessions (
   msg_id TEXT PRIMARY KEY, by_msg_id TEXT NOT NULL, ts REAL);
+
+-- The owner's grants, keyed by alias and never by token, so a re-registered name keeps them.
+CREATE TABLE IF NOT EXISTS grants (
+  alias TEXT, role TEXT, project TEXT, granted_at REAL,
+  PRIMARY KEY (alias, role, project));
 `;
 
 interface MsgRow {
@@ -500,6 +506,25 @@ export class SqliteBackend implements StorageBackend {
       ...(r.succeeded_sid ? { succeededSid: r.succeeded_sid } : {}),
       ...(r.service ? { service: true } : {}),
     }));
+  }
+
+  saveGrants(grants: Grant[]): void {
+    const tx = this.db.transaction((rows: Grant[]) => {
+      this.db.run("DELETE FROM grants");
+      const stmt = this.db.query("INSERT INTO grants (alias, role, project, granted_at) VALUES (?,?,?,?)");
+      for (const g of rows) stmt.run(g.alias, g.role, g.project, g.grantedAt);
+    });
+    tx(grants);
+  }
+
+  loadGrants(): Grant[] {
+    const rows = this.db.query("SELECT * FROM grants ORDER BY granted_at, alias").all() as {
+      alias: string;
+      role: string;
+      project: string;
+      granted_at: number;
+    }[];
+    return rows.map((r) => ({ alias: r.alias, role: r.role as Grant["role"], project: r.project, grantedAt: r.granted_at }));
   }
 
   history(q: { peer?: string; since?: number; conversationId?: string }): Message[] {

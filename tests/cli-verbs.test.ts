@@ -132,4 +132,27 @@ describe("CLI verbs: show / owed / feedback", () => {
     expect(await run(["feedback", "--from", sender], { socketPath: sock })).toBe(2);
     expect(errs.join("\n")).toContain("feedback needs a body");
   });
+
+  test("grant, grants and revoke run from the owner's shell and are refused in an agent's", async () => {
+    const c = new Client(sock);
+    await c.register("user", { sessionId: "svc:user", cwd: "/", service: true }); // the owner token lands in the CLI's token store
+    const saved = { id: process.env.CLAUDE_CODE_SESSION_ID, cc: process.env.CLAUDECODE };
+    try {
+      process.env.CLAUDECODE = "1";
+      expect(await run(["grant", "coordinator", "cv-coord", "--project", "/p"], { socketPath: sock })).toBe(2);
+      delete process.env.CLAUDECODE;
+      delete process.env.CLAUDE_CODE_SESSION_ID;
+      expect(await run(["grant", "coordinator", "cv-coord", "--project", "/p"], { socketPath: sock })).toBe(0);
+      lines = [];
+      expect(await run(["grants"], { socketPath: sock })).toBe(0);
+      expect(lines.join("\n")).toContain("cv-coord: coordinator for /p");
+      expect(await run(["revoke", "coordinator", "cv-coord"], { socketPath: sock })).toBe(0);
+      lines = [];
+      expect(await run(["grants", "--json"], { socketPath: sock })).toBe(0);
+      expect(JSON.parse(lines.join("\n")).grants).toEqual([]);
+    } finally {
+      if (saved.id !== undefined) process.env.CLAUDE_CODE_SESSION_ID = saved.id;
+      if (saved.cc !== undefined) process.env.CLAUDECODE = saved.cc;
+    }
+  });
 });

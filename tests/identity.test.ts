@@ -121,6 +121,39 @@ describe("tokens are mandatory: no token on record, no send, reply or cancel", (
     expect(router.handle(req("cancel", { corrId: own.result.msgId }))).toMatchObject({ ok: false, error: { code: "unauthorized" } });
   });
 
+  test("a coordinator grant belongs to the alias: it outlives a new token and a broker restart, and revoke ends it", () => {
+    const backend = new MemoryBackend();
+    let n = 0; // one id sequence across the restart, so no message id is reused
+    const mk = () => {
+      const registry = new Registry(backend, () => 1000, { idleS: 300, offlineS: 1800 });
+      return { registry, router: new Router(backend, registry, () => 1000, () => `msg-${++n}`, null, () => {}, {}, false, null, 600, { tokensRequired: true }) };
+    };
+    let { router } = mk();
+    const tok = (alias: string, extra: Record<string, unknown> = {}) =>
+      (router.handle(req("register", { alias, sessionId: `s-${alias}`, cwd: "/p", ...extra })) as { ok: true; result: { token: string } }).result.token;
+    const owner = tok("user", { sessionId: "svc:user", service: true });
+    const coordTok = tok("coord");
+    const workerTok = tok("worker");
+    expect(router.handle(req("grant", { alias: "coord", role: "coordinator", project: "/p" }, workerTok))).toMatchObject({ ok: false, error: { code: "unauthorized" } });
+    expect(router.handle(req("grant", { alias: "coord", role: "coordinator", project: "/p" }, owner))).toMatchObject({ ok: true });
+    const roleOf = (token: string, ptr?: unknown) => {
+      const r = router.handle(req("send", { from: "coord", to: "worker", kind: "inform", body: "do the parser next", contextPtr: ptr }, token)) as { ok: true; result: { msgId: string } };
+      return backend.get(r.result.msgId)?.contextPtr?.coordinator;
+    };
+    expect(roleOf(coordTok)).toEqual({ project: "/p" });
+    // the name changes hands: released, then registered again by a new session with a new token
+    router.handle(req("release", { alias: "coord" }, coordTok));
+    const fresh = tok("coord", { sessionId: "s-coord-2" });
+    expect(fresh).not.toBe(coordTok);
+    expect(roleOf(fresh)).toEqual({ project: "/p" });
+    ({ router } = mk()); // a broker restart over the same store
+    expect(roleOf(fresh)).toEqual({ project: "/p" });
+    expect(router.handle(req("revoke", { alias: "coord", role: "coordinator" }, owner))).toMatchObject({ ok: true, result: { revoked: 1 } });
+    expect(roleOf(fresh)).toBeUndefined();
+    expect(roleOf(fresh, { sessionId: "", transcriptPath: "", cwd: "", coordinator: { project: "/p" } })).toBeUndefined(); // a claimed role is dropped
+    void workerTok;
+  });
+
   test("inside the grace window a token-less send arrives stamped unverified identity", () => {
     const { router, backend } = setup(2000);
     const sent = router.handle(req("send", { from: "legacy", to: "bob", kind: "inform", body: "hi" })) as { ok: true; result: { msgId: string } };

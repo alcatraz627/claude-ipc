@@ -35,7 +35,10 @@ export type Op =
   | "count"
   | "prune"
   | "digest"
-  | "asks";
+  | "asks"
+  | "grant"
+  | "revoke"
+  | "grants";
 
 export interface Request {
   v: number;

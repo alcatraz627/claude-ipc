@@ -126,6 +126,12 @@ export class Router {
           return this.digest(req);
         case "asks":
           return this.asks(req);
+        case "grant":
+          return this.grant(req);
+        case "revoke":
+          return this.revoke(req);
+        case "grants":
+          return ok({ grants: this.registry.grants() });
         default:
           return fail("bad_op", `unsupported op: ${req.op}`);
       }
@@ -247,6 +253,37 @@ export class Router {
         `${alias} has no identity token on record, so nothing was ${verb}. A session gets one when it registers: claude-ipc register ${alias}`,
       ),
     };
+  }
+
+  /** Refuse anyone but the holder of the owner's own token: the `user` row's token. */
+  private requireOwnerToken(req: Request, what: string): Response | null {
+    const tok = this.registry.tokenOf("user");
+    if (!tok || req.token !== tok) return fail("unauthorized", `only the owner can ${what}; that takes the owner token`);
+    return null;
+  }
+
+  /** The owner makes an agent name coordinator for one project. Kept until revoked. */
+  private grant(req: Request): Response {
+    const a = req.args as { alias?: string; role?: string; project?: string };
+    const denied = this.requireOwnerToken(req, "grant a role");
+    if (denied) return denied;
+    if (a.role !== "coordinator") return fail("bad_args", `the one role there is to grant is coordinator, got ${String(a.role)}`);
+    if (!a.alias || sanitizeAlias(a.alias) !== a.alias || Router.RESERVED.has(a.alias) || a.alias === "user") {
+      return fail("bad_args", `grant needs an agent's alias, got ${JSON.stringify(a.alias ?? "")}`);
+    }
+    if (!a.project || !a.project.startsWith("/")) return fail("bad_args", "grant needs the project as an absolute folder path");
+    return ok({ grant: this.registry.grant(a.alias, "coordinator", normalizeProjectPath(a.project)) });
+  }
+
+  /** The owner takes a role back, for one project or all of them. */
+  private revoke(req: Request): Response {
+    const a = req.args as { alias?: string; role?: string; project?: string };
+    const denied = this.requireOwnerToken(req, "revoke a role");
+    if (denied) return denied;
+    if (a.role !== "coordinator" || !a.alias) return fail("bad_args", "revoke needs the role (coordinator) and the alias");
+    const removed = this.registry.revoke(a.alias, "coordinator", a.project ? normalizeProjectPath(a.project) : undefined);
+    if (!removed) return fail("not_found", `${a.alias} holds no coordinator grant${a.project ? ` for ${a.project}` : ""}`);
+    return ok({ revoked: removed });
   }
 
   /** The broker's mark on a reply that went through on grace, or null when the token proved the sender. */
@@ -379,8 +416,8 @@ export class Router {
     // A service's own row is the source of its label, so a receiver can tell a tool from
     // a session without trusting anything the sender wrote about itself.
     const sender = this.registry.get(a.from);
-    // The identity stamp is the broker's word alone, so whatever the sender wrote there is dropped.
-    const { unverifiedIdentity: _forged, ...given } = a.contextPtr ?? ({} as Partial<ContextPtr>);
+    // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.
+    const { unverifiedIdentity: _forged, coordinator: _claimed, ...given } = a.contextPtr ?? ({} as Partial<ContextPtr>);
     const senderPtr = a.contextPtr ? (given as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
@@ -388,6 +425,10 @@ export class Router {
     if (actor.unverified) {
       contextPtr = { transcriptPath: "", cwd: "", sessionId: "", ...contextPtr, unverifiedIdentity: true };
     }
+    // A coordinator grant counts where the recipient works: its folder, or the project lane's.
+    const recipientDir = isProjectAddress(a.to) ? projectPath(a.to) : a.to === "*" ? "" : (this.registry.get(a.to)?.cwd ?? "");
+    const coord = actor.unverified ? null : this.registry.coordinatorOver(a.from, recipientDir);
+    if (coord) contextPtr = { transcriptPath: "", cwd: "", sessionId: "", ...contextPtr, coordinator: { project: coord.project } };
     // The flag rides on the message itself, so every reader that asks "is this owed?"
     // (the turn-end hook, the owed verb, the digest) sees it without a second lookup.
     if (expectReply) {

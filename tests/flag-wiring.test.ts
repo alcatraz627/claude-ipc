@@ -282,6 +282,21 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     }
   });
 
+  test("grant and revoke carry --project to the broker", async () => {
+    const saved = { id: process.env.CLAUDE_CODE_SESSION_ID, cc: process.env.CLAUDECODE };
+    delete process.env.CLAUDE_CODE_SESSION_ID;
+    delete process.env.CLAUDECODE;
+    try {
+      await cli(["grant", "coordinator", "peer", "--project", "/m"]);
+      expect(captured("grant")[0]).toMatchObject({ alias: "peer", role: "coordinator", project: "/m" });
+      await cli(["revoke", "coordinator", "peer", "--project", "/m"]);
+      expect(captured("revoke")[0]).toMatchObject({ alias: "peer", project: "/m" });
+    } finally {
+      if (saved.id !== undefined) process.env.CLAUDE_CODE_SESSION_ID = saved.id;
+      if (saved.cc !== undefined) process.env.CLAUDECODE = saved.cc;
+    }
+  });
+
   test("verify --json and release reach their ops", async () => {
     await cli(["verify", "msg-1", "--json"]);
     expect(captured("status")[0]).toMatchObject({ msgId: "msg-1" });

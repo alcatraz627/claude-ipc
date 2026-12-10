@@ -14,7 +14,7 @@ import {
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
 import { cardLines, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
-import { humanAge, type ContextPtr, type OwnerCard } from "./models.ts";
+import { humanAge, type ContextPtr, type Grant, type OwnerCard } from "./models.ts";
 import { monitorSnapshot } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
 import { verifyOwnerCard, verifyRelayedCard } from "./ownerCard.ts";
@@ -301,6 +301,11 @@ const USAGE = `claude-ipc — cross-session messaging
   decline <msg-id> --as <alias> [--reason <r>]
   snooze <msg-id> --as <alias>  (defer without consuming — stays pending + owed)
   cancel <msg-id>               (abandon an outstanding query/request YOU sent)
+  grant  coordinator <alias> --project <dir>   (owner only, from the owner's own shell: that agent may direct
+                              the plan and priorities of work in <dir>. Kept by the name across restarts,
+                              /clear and re-registers, until revoked)
+  revoke coordinator <alias> [--project <dir>] (owner only: take it back, for one project or all)
+  grants [--json]            (who holds which role; every registered agent is a colleague by default)
   compose                    (interactive: pick a live peer + notes, then send)
   -i | interactive           (full-screen dashboard: live roster, inbox, copy menu)
   tail                       (live monitor, full-screen redraw — for a human)
@@ -336,6 +341,9 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   decline: ["as", "reason"],
   snooze: ["as"],
   cancel: ["corr"],
+  grant: ["project"],
+  revoke: ["project"],
+  grants: ["json"],
   compose: ["from"],
   peers: ["by-session"],
   who: ["json"],
@@ -451,7 +459,8 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
   // The owner's `user` name is for the owner and for the services that relay for them, never
   // for an agent. Claude Code exports these variables to every shell it runs, so an agent
   // asking to act as `user` is turned away here, before anything reaches the broker.
-  const actingAs = cmd === "register" ? (positional[0] ?? flags.as) : (flags.from ?? flags.as);
+  const actingAs =
+    cmd === "register" ? (positional[0] ?? flags.as) : cmd === "grant" || cmd === "revoke" ? USER_SENTINEL : (flags.from ?? flags.as);
   if (actingAs === USER_SENTINEL && inAgentShell()) {
     console.error(
       `"${USER_SENTINEL}" is the owner, and this shell belongs to an agent. ${cmd === "send" ? "NOTHING WAS SENT" : "Nothing was done"}. ` +
@@ -1404,6 +1413,39 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
           return 2;
         }
         out(await client.snooze(as, msgId));
+        return 0;
+      }
+      case "grant":
+      case "revoke": {
+        // The owner, from their own shell: make an agent coordinator for one project, or take it back.
+        const [role, alias] = positional;
+        if (role !== "coordinator" || !alias || (cmd === "grant" && !flags.project)) {
+          console.error(`${cmd} coordinator <alias> ${cmd === "grant" ? "--project <dir>" : "[--project <dir>]"}`);
+          return 2;
+        }
+        const dir = flags.project ? await resolveProjectDir(flags.project, client) : undefined;
+        if (dir === null) return 2; // resolveProjectDir already explained
+        if (cmd === "grant") {
+          await client.grant(alias, dir as string);
+          out(`${alias}: coordinator for ${dir}`);
+        } else {
+          const res = (await client.revoke(alias, dir)) as { revoked: number };
+          out(`${alias}: coordinator revoked${dir ? ` for ${dir}` : ""} (${res.revoked})`);
+        }
+        return 0;
+      }
+      case "grants": {
+        const res = (await client.grants()) as { grants: Grant[] };
+        if (flags.json === true) {
+          out(res);
+          return 0;
+        }
+        out(
+          [
+            "every registered agent: colleague for in-project work (the default)",
+            ...res.grants.map((g) => `${g.alias}: coordinator for ${g.project}`),
+          ].join("\n"),
+        );
         return 0;
       }
       case "cancel": {

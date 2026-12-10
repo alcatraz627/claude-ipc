@@ -6,7 +6,7 @@
  * proven by two backends long before the honker variant exists.
  */
 
-import type { Awaiting, Delivery, Message, RegistryEntry } from "../models.ts";
+import type { Awaiting, Delivery, Grant, Message, RegistryEntry } from "../models.ts";
 import { PENDING_STATES, type StorageBackend } from "./base.ts";
 
 const delKey = (msgId: string, alias: string): string => `${msgId}\0${alias}`;
@@ -18,6 +18,7 @@ export class MemoryBackend implements StorageBackend {
   private deliveries = new Map<string, Delivery>();
   private awaiting = new Map<string, Awaiting>();
   private registry: RegistryEntry[] = [];
+  private grants: Grant[] = [];
   // P3b cursor state. The floor makes a restarted (= rebuilt) backend mint seqs
   // above anything the old life handed out, so a watcher's cursor never rewinds.
   private seqCounter: number;
@@ -232,6 +233,14 @@ export class MemoryBackend implements StorageBackend {
 
   saveRegistry(entries: RegistryEntry[]): void {
     this.registry = entries.map((e) => ({ ...e, caps: [...e.caps] }));
+  }
+
+  saveGrants(grants: Grant[]): void {
+    this.grants = grants.map((g) => ({ ...g }));
+  }
+
+  loadGrants(): Grant[] {
+    return this.grants.map((g) => ({ ...g }));
   }
 
   loadRegistry(): RegistryEntry[] {

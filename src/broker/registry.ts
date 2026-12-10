@@ -11,7 +11,8 @@
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.ts";
-import type { RegistryEntry } from "../models.ts";
+import type { Grant, RegistryEntry } from "../models.ts";
+import { withinProject } from "../projectAddress.ts";
 import type { StorageBackend } from "../storage/base.ts";
 
 export interface Liveness {
@@ -21,12 +22,16 @@ export interface Liveness {
 
 export class Registry {
   private entries = new Map<string, RegistryEntry>();
+  // Kept apart from the entries on purpose: a row can be pruned, released or re-registered
+  // under a new token, and the owner's grant to that name must outlive all three.
+  private grantList: Grant[] = [];
 
   constructor(
     private backend: StorageBackend,
     private now: () => number,
     private liveness: Liveness,
   ) {
+    this.grantList = backend.loadGrants();
     // Warm-start from the snapshot and let each peer's status fall out of when we
     // last heard from it. Booting everyone as "offline" looks cautious and is the
     // opposite: only a *turn* clears that flag, so every session sitting idle at
@@ -195,6 +200,35 @@ export class Registry {
     }
     this.snapshot();
     return true;
+  }
+
+  /** Give `alias` a role for one project. Granting the same thing twice keeps one record. */
+  grant(alias: string, role: Grant["role"], project: string): Grant {
+    const g: Grant = { alias, role, project, grantedAt: this.now() };
+    this.grantList = [...this.grantList.filter((x) => !(x.alias === alias && x.role === role && x.project === project)), g];
+    this.backend.saveGrants(this.grantList);
+    return g;
+  }
+
+  /** Take a role back, for one project or, with none named, every project. Returns how many went. */
+  revoke(alias: string, role: Grant["role"], project?: string): number {
+    const keep = this.grantList.filter((x) => !(x.alias === alias && x.role === role && (project === undefined || x.project === project)));
+    const removed = this.grantList.length - keep.length;
+    if (removed) {
+      this.grantList = keep;
+      this.backend.saveGrants(this.grantList);
+    }
+    return removed;
+  }
+
+  grants(): Grant[] {
+    return this.grantList.map((g) => ({ ...g }));
+  }
+
+  /** The coordinator grant `alias` holds over `dir`, if any: a grant for that folder or one above it. */
+  coordinatorOver(alias: string, dir: string): Grant | null {
+    if (!dir) return null;
+    return this.grantList.find((g) => g.alias === alias && g.role === "coordinator" && withinProject(dir, g.project)) ?? null;
   }
 
   /** Has this alias ever registered? (Distinguishes "known but offline" from "unknown".) */
