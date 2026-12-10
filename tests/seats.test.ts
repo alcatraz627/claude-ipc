@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Registry } from "../src/broker/registry.ts";
+import { tickSweeper } from "../src/broker/sweeper.ts";
 import { Router } from "../src/broker/router.ts";
 import { formatMessages } from "../src/hooks/shared.ts";
 import type { Message } from "../src/models.ts";
@@ -34,10 +35,10 @@ function backendSuite(name: string, make: () => StorageBackend) {
     const close = () => result(call("seat_close", { parent: "parent", name: "codex" }, parent));
     const send = (args = {}, token = seat) => call("send", { from: alias, to: "parent", kind: "query", body: "Which file?", ...args }, token);
     const check = (address: string, token: string) => result<{ messages: Message[] }>(call("check", { alias: address, consume: true }, token)).messages;
-    function restart() {
+    function restart(allowlist: Record<string, string[]> = { restricted: [alias] }) {
       const now = () => clock;
       const registry = new Registry(db, now, { idleS: 100, offlineS: 200 });
-      router = new Router(db, registry, now, () => crypto.randomUUID(), null, undefined, { restricted: [alias] }, true);
+      router = new Router(db, registry, now, () => crypto.randomUUID(), null, undefined, allowlist, true);
     }
 
     beforeEach(() => {
@@ -104,6 +105,22 @@ function backendSuite(name: string, make: () => StorageBackend) {
         expect(db.pending("parent").map(m => m.id)).not.toContain(msgId);
         seat = open();
       }
+    });
+
+    test("a scoped seat reaches a peer that allowlists its parent", () => {
+      restart({ peer: ["parent"] });
+      const { msgId } = result<{ msgId: string }>(send({ to: "peer" }));
+      expect(db.pending("peer")).toMatchObject([{ id: msgId, fromAlias: alias }]);
+    });
+
+    test("retirement removes a parked seat query from its recipient", () => {
+      const { msgId } = result<{ msgId: string }>(send({ ttlS: 1 }));
+      clock++;
+      tickSweeper(db, () => clock, () => crypto.randomUUID());
+      expect(db.getAwaiting(msgId)?.closedReason).toBe("parked");
+      expect(db.pending("parent").map(m => m.id)).toContain(msgId);
+      close();
+      expect(db.pending("parent").map(m => m.id)).not.toContain(msgId);
     });
 
     test("applies the parent's recipient allowlist to a named peer", () => {

@@ -186,6 +186,26 @@ describe("the wake path wakes an idle session", () => {
     expect(wake).toContain("inform from alice");
   }, 30_000);
 
+  test("project wake notices reach only members who can end them", async () => {
+    const cwd = process.cwd();
+    await rig.client.register("bob", { sessionId: "s-bob", cwd });
+    bindAlias("s-bob", "bob");
+    const watcher = startWatcher("s-bob", { CLAUDE_IPC_ALIAS: "bob" });
+    const log = join(rig.home, "logs", "watch-inbox-s-bob.log");
+    for (let i = 0; i < 50 && !(existsSync(log) && readFileSync(log, "utf8").includes("baseline:")); i++) {
+      await sleep(100);
+    }
+    expect(readFileSync(log, "utf8")).toContain("baseline:");
+    const notice = (dir: string, body: string) => rig.client.send({
+      from: "alice", to: "proj:" + dir, kind: "inform", body, wake: true,
+    });
+    const child = await notice(join(cwd, "sub"), "child notice");
+    const own = await notice(cwd, "member notice");
+    expect(await waitForWake(watcher, /member notice/)).toBeTruthy();
+    expect(watcher.out.join("\n")).not.toContain("child notice");
+    expect((await rig.client.done("bob", [child.msgId, own.msgId])).ended).toEqual([own.msgId]);
+  }, 30_000);
+
   test("a burst of mail costs ONE wake, not one per message", async () => {
     await rig.client.register("bob", { sessionId: "s-bob", cwd: "/w" });
     bindAlias("s-bob", "bob");

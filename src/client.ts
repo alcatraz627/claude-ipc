@@ -386,12 +386,36 @@ export class Client {
   send(args: SendArgs): Promise<any> {
     return this.call("send", { ...args }, args.from);
   }
+  private async checkMail(args: { alias?: string; project?: string; consume: boolean }, asAlias?: string): Promise<any> {
+    let page = await this.call("check", args, asAlias);
+    if (args.consume || !page.more) return page;
+
+    // A peek leaves its first page pending. Resume after its last row, including
+    // when another reader removed earlier rows between the two requests.
+    let messages: Message[] = [];
+    let restarted = false;
+    while (page.more) {
+      const afterId = page.messages.at(-1)?.id;
+      if (!afterId) throw new BrokerError("bad_frame", "inbox page has no continuation");
+      for (const row of page.messages) messages.push(row);
+      try {
+        page = await this.call("check", { ...args, afterId }, asAlias);
+      } catch (error) {
+        if (!(error instanceof BrokerError) || error.code !== "stale_page" || restarted) throw error;
+        restarted = true;
+        messages = [];
+        page = await this.call("check", args, asAlias);
+      }
+    }
+    return { ...page, messages: messages.concat(page.messages) };
+  }
+
   check(alias: string, consume = false): Promise<any> {
-    return this.call("check", { alias, consume }, alias);
+    return this.checkMail({ alias, consume }, alias);
   }
   /** Look into any session's mailbox with the owner session's token. A peek: nothing is consumed. */
   peekAsOwner(alias: string): Promise<any> {
-    return this.call("check", { alias, consume: false }, OWNER);
+    return this.checkMail({ alias, consume: false }, OWNER);
   }
   deliver(alias: string, via: "hook" | "resume" | "channel"): Promise<any> {
     return this.call("deliver", { alias, via }, alias);
@@ -399,7 +423,7 @@ export class Client {
   // Project-mailbox reads: `asAlias` is the caller's own session alias — its
   // token is what proves project membership for consuming/claiming.
   checkProject(dir: string, consume = false, asAlias?: string): Promise<any> {
-    return this.call("check", { project: dir, consume }, asAlias);
+    return this.checkMail({ project: dir, consume }, asAlias);
   }
   deliverProject(dir: string, via: "hook" | "resume" | "channel", asAlias: string): Promise<any> {
     return this.call("deliver", { project: dir, via }, asAlias);

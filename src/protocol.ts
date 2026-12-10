@@ -6,6 +6,7 @@
  * frame across chunks or pack several into one.
  */
 
+import { isProjectAddress } from "./projectAddress.ts";
 import type { Message } from "./models.ts";
 
 export const PROTOCOL_VERSION = 1;
@@ -20,7 +21,8 @@ export const PAGE_ENVELOPE_BYTES = Buffer.byteLength(JSON.stringify({
 }));
 
 export function fitsDelivery(row: Message): boolean {
-  return PAGE_ENVELOPE_BYTES + Buffer.byteLength(JSON.stringify({ ...row, deliveryState: "delivered" })) <= MAX_FRAME_BYTES;
+  const membership = row.contextPtr?.wake && isProjectAddress(row.toAlias) ? { projectMember: false } : {};
+  return PAGE_ENVELOPE_BYTES + Buffer.byteLength(JSON.stringify({ ...row, ...membership, deliveryState: "delivered" })) <= MAX_FRAME_BYTES;
 }
 
 export type Op =

@@ -112,7 +112,7 @@ snapshot() {
       "$CIPC" inbox "$box" 2>/dev/null
     done
     printf '%s\n' "===IPC-BOX --project==="
-    "$CIPC" inbox --project 2>/dev/null
+    CLAUDE_IPC_ALIAS="$primary" "$CIPC" inbox --project 2>/dev/null
   } | "$PY" -c '
 import sys, json
 primary = sys.argv[1]
@@ -135,6 +135,8 @@ for box, chunk in chunks:
             sys.exit(3)  # own inbox unreadable = broker down; the rest are best-effort
         continue
     for m in msgs:
+        if box == "--project" and (m.get("contextPtr") or {}).get("wake") and not m.get("projectMember"):
+            continue
         head = " ".join(str(m.get("body") or "").split())[:120]
         wake = "1" if (m.get("contextPtr") or {}).get("wake") else "0"
         print(str(m.get("id")) + "\t" + str(m.get("kind")) + "\t" + str(m.get("fromAlias")) + "\t" + origin + "\t" + head + "\t" + wake)

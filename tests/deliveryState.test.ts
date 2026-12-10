@@ -9,10 +9,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
+import { config } from "../src/config.ts";
 import { run } from "../src/cli.ts";
 import { makeMessage } from "../src/models.ts";
 import { encodeFrame, MAX_FRAME_BYTES, type Request, type Response } from "../src/protocol.ts";
-import { request } from "../src/client.ts";
+import { Client, request, writeToken } from "../src/client.ts";
 import type { StorageBackend } from "../src/storage/base.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 import { SqliteBackend } from "../src/storage/sqliteBackend.ts";
@@ -75,6 +76,25 @@ function suite(name: string, make: () => StorageBackend): void {
             expect(backend.deliveryStates(destination).get(ids[1]!)).toBe(index === 0 ? "queued" : "delivered");
           }
           expect(okOf(await deliver()).messages).toEqual([]);
+        }
+      } finally { broker.stop(); }
+    });
+
+    test("multi-frame inbox peeks return every notice and leave delivery states alone", async () => {
+      const broker = startBroker({ router, socketPath: `/tmp/cipc-peek-${crypto.randomUUID()}.sock` });
+      try {
+        const client = new Client(broker.socketPath);
+        for (const [alias, token] of tokens) writeToken(config.tokensDir, alias, token);
+        for (const destination of ["me", "proj:/w"]) {
+          const ids = [1, 2].map(() => okOf(call("send", {
+            from: "sender", to: destination, kind: "inform", body: "x".repeat(MAX_FRAME_BYTES / 2), wake: true,
+          }, "sender")).msgId as string);
+          const args = destination === "me" ? { alias: "me" } : { project: "/w" };
+          const raw = await request(broker.socketPath, { v: 1, op: "check", args, token: tokens.get("me") });
+          expect(raw).toMatchObject({ ok: true, result: { more: true, remaining: 1 } });
+          const peek = destination === "me" ? await client.check("me") : await client.checkProject("/w", false, "me");
+          expect(peek.messages.map((m: Row) => m.id)).toEqual(ids);
+          expect([...backend.deliveryStates(destination).values()]).toEqual(["queued", "queued"]);
         }
       } finally { broker.stop(); }
     });

@@ -210,8 +210,6 @@ export class Router {
     if (a.to !== parent && this.registry.get(a.to as string)?.sessionId === parentSessionId) {
       return fail("self_send", "this peer is another name for the parent session");
     }
-    const allowed = this.allowlist[a.to as string];
-    if (allowed && !allowed.includes(parent)) return fail("not_allowed", "the parent may not target this peer");
     return null;
   }
 
@@ -516,7 +514,8 @@ export class Router {
     // sender's OWN session would be accepted, delivered, and then chased by the
     // nudge machinery — the broker nagging a session to answer itself. Refuse it
     // while nothing has happened yet.
-    const senderSid = this.registry.get(a.from)?.sessionId ?? null;
+    const sender = this.registry.get(a.from);
+    const senderSid = sender?.sessionId ?? null;
     if (senderSid && a.to !== "*" && !isProjectAddress(a.to) && this.registry.get(a.to)?.sessionId === senderSid) {
       return fail(
         "self_send",
@@ -529,7 +528,7 @@ export class Router {
     // broad-permission session). A guardrail against accidental targeting, not a
     // security boundary under the no-auth model.
     const allowed = this.allowlist[a.to];
-    if (a.to !== "*" && allowed && !allowed.includes(a.from)) {
+    if (a.to !== "*" && allowed && !allowed.includes(sender?.seat?.parent ?? a.from)) {
       return fail("not_allowed", `${a.from} may not target ${a.to} — nothing was sent`);
     }
 
@@ -544,7 +543,6 @@ export class Router {
 
     // A service's own row is the source of its label, so a receiver can tell a tool from
     // a session without trusting anything the sender wrote about itself.
-    const sender = this.registry.get(a.from);
     if (a.contextPtr?.ownerQuote && (!req.token || !sender || this.registry.tokenForSession(sender.sessionId) !== req.token || a.contextPtr.ownerQuote.sessionId !== sender.sessionId)) {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
@@ -683,7 +681,7 @@ export class Router {
   }
 
   private check(req: Request): Response {
-    const a = req.args as { alias?: string; consume?: boolean; project?: string };
+    const a = req.args as { alias?: string; consume?: boolean; project?: string; afterId?: string };
     if (a.project) {
       // Anyone may peek a project mailbox (visibility is deliberately open —
       // no new silos); only a member session may consume.
@@ -694,20 +692,19 @@ export class Router {
       const boxes = this.projectMailboxes(a.project, !a.consume);
       const member = this.aliasOfToken(req);
       if (a.consume) return this.mailPage(boxes, "consume", member);
-      const messages = boxes.flatMap(addr => this.backend.pending(addr));
-      return ok({ messages: this.tagStates(this.annotateChases(this.stillOwedBy(messages, member)), this.stateMap(boxes)) });
+      const memberBoxes = new Set(boxes.filter(box => !this.requireProjectMember(req, projectPath(box))));
+      return this.mailPage(boxes, "peek", member, { afterId: a.afterId, memberBoxes });
     }
     if (!a.alias) return fail("bad_args", "check needs alias");
     const denied = this.requireOwner(req, a.alias);
     if (denied && (a.consume || !this.isOwnerToken(req))) return denied;
     const boxes = this.sessionBoxes(a.alias);
     if (a.consume) {
-      const response = this.mailPage(boxes, "consume", null, a.alias);
+      const response = this.mailPage(boxes, "consume", null, { recipient: a.alias });
       if (response.ok) for (const box of boxes) this.notify(box);
       return response;
     }
-    const messages = this.dedupeById(boxes.flatMap(addr => this.backend.pending(addr)));
-    return ok({ messages: this.tagStates(this.annotateChases(messages, a.alias), this.stateMap(boxes)) });
+    return this.mailPage(boxes, "peek", null, { recipient: a.alias, afterId: a.afterId });
   }
 
   /** Delivery state per pending message id across boxes. A broadcast sits in several
@@ -797,62 +794,74 @@ export class Router {
     if (denied) return denied;
     const boxes = a.project ? this.projectMailboxes(a.project) : this.sessionBoxes(a.alias!);
     const member = a.project ? this.aliasOfToken(req) : null;
-    const response = this.mailPage(boxes, "deliver", member, a.project ? undefined : a.alias, a.via ?? "hook");
+    const response = this.mailPage(boxes, "deliver", member, { recipient: a.project ? undefined : a.alias, via: a.via ?? "hook" });
     if (!a.project && response.ok) for (const box of boxes) this.notify(box);
     return response;
   }
 
-  private mailPage(boxes: string[], mode: "consume" | "deliver", member: string | null, recipient?: string, via: DeliveredVia = null): Response {
-    return this.backend.withDeliveryTransaction(() => {
+  private mailPage(
+    boxes: string[], mode: "consume" | "deliver" | "peek", member: string | null,
+    { recipient, via = null, afterId, memberBoxes }: { recipient?: string; via?: DeliveredVia; afterId?: string; memberBoxes?: Set<string> } = {},
+  ): Response {
+    const readPage = () => {
       const page: Message[] = [];
-      const selected = new Set<string>();
-      const states = mode === "consume" ? this.stateMap(boxes) : null;
+      const states = mode === "deliver" ? null : this.stateMap(boxes);
       // Room for the `more` and `remaining` fields a partial page carries.
       let bytes = PAGE_ENVELOPE_BYTES;
       let oversized: string | undefined;
-      const left = new Set<string>();
+      let remaining = 0;
       let full = false;
+      let pastCursor = !afterId;
+      const seen = new Set<string>();
       for (const box of boxes) {
-        const rows = mode === "consume" ? this.backend.pending(box) : this.backend.queued(box);
+        const rows = mode === "deliver" ? this.backend.queued(box) : this.backend.pending(box);
         for (const message of rows) {
-          if (selected.has(message.id) || (member && !this.stillOwedBy([message], member).length)) continue;
+          if (seen.has(message.id)) continue;
+          seen.add(message.id);
+          if (!pastCursor) {
+            pastCursor = message.id === afterId;
+            continue;
+          }
+          if (member && !this.stillOwedBy([message], member).length) continue;
           if (full) {
-            left.add(message.id);
+            remaining++;
             continue;
           }
           const decorated = this.annotateChases([message], recipient);
-          const row = (states ? this.tagStates(decorated, states) : decorated)[0]!;
+          const tagged = (states ? this.tagStates(decorated, states) : decorated)[0]!;
+          const row = memberBoxes && tagged.contextPtr?.wake ? { ...tagged, projectMember: memberBoxes.has(box) } : tagged;
           const size = Buffer.byteLength(JSON.stringify(row));
           if (PAGE_ENVELOPE_BYTES + size > MAX_FRAME_BYTES) {
             oversized ??= row.id;
-            left.add(row.id);
+            remaining++;
             continue;
           }
           const added = size + (page.length ? 1 : 0);
           if (bytes + added > MAX_FRAME_BYTES) {
             full = true;
-            left.add(row.id);
+            remaining++;
             continue;
           }
           bytes += added;
           page.push(row);
-          selected.add(row.id);
         }
       }
-      for (const id of selected) left.delete(id);
-      if (!page.length && oversized) {
+      if (!pastCursor) return fail("stale_page", "The inbox changed between pages. Read it again.");
+      if (oversized && (!page.length || mode === "peek")) {
         return fail("oversize", `Message ${oversized} exceeds the frame limit and remains queued.`, { id: oversized });
       }
+      const result = ok({ messages: page, ...(remaining ? { more: true, remaining } : {}) });
+      if (mode === "peek") return result;
       for (const box of boxes) {
         const pending = mode === "consume" ? this.backend.deliveryStates(box) : null;
-        for (const id of selected) {
+        for (const { id } of page) {
           if (mode !== "consume") this.backend.markDelivered(id, box, via);
           else if (pending!.has(id)) this.backend.markConsumed(id, box);
         }
       }
-      // A page that stopped short says so, or a caller reads the first page as the whole inbox.
-      return ok({ messages: page, ...(left.size ? { more: true, remaining: left.size } : {}) });
-    });
+      return result;
+    };
+    return mode === "peek" ? readPage() : this.backend.withDeliveryTransaction(readPage);
   }
 
   /**

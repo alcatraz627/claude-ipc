@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { config } from "../config.ts";
 import { type Grant, type OwnerSession, type RegistryEntry } from "../models.ts";
 import { withinProject } from "../projectAddress.ts";
-import type { StorageBackend } from "../storage/base.ts";
+import { isPendingDelivery, type StorageBackend } from "../storage/base.ts";
 
 export interface Liveness {
   idleS: number;
@@ -249,13 +249,13 @@ export class Registry {
 
   private retireSeatMail(alias: string): void {
     this.backend.pending(alias, { consume: true });
-    for (const awaiting of this.backend.openAwaitings()) {
-      const origin = this.backend.originOf(awaiting.originId);
-      if (origin?.fromAlias === alias || origin?.toAlias === alias) {
-        this.backend.closeAwaiting(awaiting.originId, "cancelled");
-        if (origin.fromAlias === alias && this.backend.deliveryStates(origin.toAlias).has(origin.id)) {
-          this.backend.markConsumed(origin.id, origin.toAlias);
-        }
+    for (const origin of this.backend.history({ peer: alias })) {
+      const ask = this.backend.getAwaiting(origin.id);
+      if (!ask || (ask.closed && ask.closedReason !== "parked")) continue;
+      if (!ask.closed) this.backend.closeAwaiting(origin.id, "cancelled");
+      if (origin.fromAlias !== alias) continue;
+      for (const delivery of this.backend.deliveriesFor(origin.id)) {
+        if (isPendingDelivery(delivery.state)) this.backend.markConsumed(origin.id, delivery.toAlias);
       }
     }
   }

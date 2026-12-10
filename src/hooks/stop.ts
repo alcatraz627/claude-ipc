@@ -26,6 +26,7 @@ interface Ask {
   ts?: number;
   toAlias?: string;
   deliveryState?: string;
+  projectMember?: boolean;
   replyByS?: number | null;
   contextPtr?: { sessionId?: string; wake?: boolean } | null;
 }
@@ -200,7 +201,7 @@ export async function main(): Promise<void> {
     try {
       const cwd = input.cwd ?? process.cwd();
       const projectMail = ((await client.checkProject(cwd, false, alias)).messages ?? []) as Ask[];
-      pending.push(...projectMail.filter(m => !m.contextPtr?.wake || (!!m.toAlias && withinProject(cwd, projectPath(m.toAlias)))));
+      pending.push(...projectMail.filter(m => !m.contextPtr?.wake || (m.projectMember ?? (!!m.toAlias && withinProject(cwd, projectPath(m.toAlias))))));
     } catch {
       // project peek is best-effort; session mail already covered above
     }
