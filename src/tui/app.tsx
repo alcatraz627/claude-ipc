@@ -27,6 +27,7 @@ import {
   copyFieldsForProject,
   deliveryLines,
   fabricOverview,
+  fabricState,
   filterMessages,
   filterRoster,
   rosterFilterInvalid,
@@ -887,6 +888,7 @@ function App({ client }: { client: Client }) {
             focusedPane={focusedPane}
             identityKnown={identity !== null}
             inboxUnreadable={snapshot.unreadable.myInbox}
+            fabric={fabricState(snapshot)}
             seen={seen}
             owedOnly={owedOnly}
             thread={threadFor}
@@ -907,6 +909,7 @@ function App({ client }: { client: Client }) {
                 focused
                 identityKnown={identity !== null}
                 unreadable={snapshot.unreadable.myInbox}
+                fabric={fabricState(snapshot)}
                 seen={seen}
                 owedOnly={owedOnly}
                 onSelect={setInboxSel}

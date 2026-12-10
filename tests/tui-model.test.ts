@@ -18,8 +18,12 @@ import {
   sortRoster,
   trafficSparkline,
   groupRoster,
+  fabricState,
+  inboxEmptyText,
+  inboxHeader,
   inboxLine,
   logLine,
+  rosterEmptyText,
   rosterFilterInvalid,
   inlineHead,
   lastMessageFor,
@@ -29,6 +33,7 @@ import {
   pendingStats,
   sanitizeBlock,
   sanitizeInline,
+  type FabricState,
 } from "../src/tui/model.ts";
 
 const peer = (over: Partial<RegistryEntry>): RegistryEntry => ({
@@ -487,5 +492,43 @@ describe("trafficSparkline", () => {
   });
   test("no traffic reads as a flat baseline, honestly zero", () => {
     expect(trafficSparkline([], 1000, 8)).toBe("▁".repeat(8));
+  });
+});
+
+describe("unknown reads as unknown, never a zero", () => {
+  const base = { count: 0, owedOnly: false, identityKnown: true, unreadable: false, fabric: "up" as FabricState };
+
+  test("the inbox header counts only what was actually read", () => {
+    expect(inboxHeader({ ...base, count: 3 })).toBe("inbox · 3 pending");
+    expect(inboxHeader({ ...base, count: 2, owedOnly: true })).toBe("inbox · 2 owed");
+    expect(inboxHeader({ ...base, identityKnown: false })).toBe("inbox · no identity");
+    expect(inboxHeader({ ...base, unreadable: true })).toBe("inbox · unreadable");
+    expect(inboxHeader({ ...base, fabric: "down", unreadable: true })).toBe("inbox · broker down");
+    expect(inboxHeader({ ...base, fabric: "loading" })).toBe("inbox · loading");
+  });
+
+  test("an empty inbox says why it is empty from the state, not a guess", () => {
+    const e = (o: Partial<typeof base>) => inboxEmptyText({ ...base, ...o });
+    expect(e({})).toBe("nothing pending. all caught up");
+    expect(e({ identityKnown: false })).toBe("read-only: @ to pick an identity");
+    expect(e({ unreadable: true })).toBe("unreadable · peek refused");
+    expect(e({ fabric: "down", unreadable: true })).toBe("broker down");
+    expect(e({ unreadable: true })).not.toContain("re-register");
+  });
+
+  test("an empty roster is 'broker down' when the broker is, not 'no peers'", () => {
+    const r = { filter: "", filterInvalid: false };
+    expect(rosterEmptyText({ ...r, fabric: "up" })).toBe("no peers registered yet");
+    expect(rosterEmptyText({ ...r, fabric: "down" })).toBe("broker down");
+    expect(rosterEmptyText({ ...r, fabric: "loading" })).toBe("loading");
+    expect(rosterEmptyText({ filter: "zz", filterInvalid: false, fabric: "up" })).toBe("nothing matches the filter");
+  });
+});
+
+describe("fabricState", () => {
+  test("down only after a pass actually ran, loading before the first", () => {
+    expect(fabricState({ brokerUp: false, at: 0 })).toBe("loading");
+    expect(fabricState({ brokerUp: false, at: 1700000000 })).toBe("down");
+    expect(fabricState({ brokerUp: true, at: 1700000000 })).toBe("up");
   });
 });

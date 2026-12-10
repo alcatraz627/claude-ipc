@@ -7,8 +7,8 @@
 import { Box, ScrollBox, Spacer, Text } from "ink-terminal";
 import { basename } from "node:path";
 import type { Message } from "../../models.ts";
-import type { PreviewData, RosterRow } from "../model.ts";
-import { ageLabel, inlineHead } from "../model.ts";
+import type { FabricState, PreviewData, RosterRow } from "../model.ts";
+import { ageLabel, inlineHead, rosterEmptyText } from "../model.ts";
 import { STATUS_COLOR, STATUS_GLYPH, theme } from "../theme.ts";
 import { TextField } from "../widgets/TextField.tsx";
 import { InboxList, MessagePane } from "./inbox.tsx";
@@ -36,6 +36,7 @@ export interface HomeViewProps {
   focusedPane: Pane;
   identityKnown: boolean;
   inboxUnreadable: boolean;
+  fabric: FabricState;
   seen: ReadonlySet<string>;
   owedOnly: boolean;
   thread: { question: string | null; replies: number } | null;
@@ -70,13 +71,7 @@ export function HomeView(p: HomeViewProps) {
           )}
           <ScrollBox ref={p.scrollRef as never} flexGrow={1}>
             {p.rows.length === 0 && (
-              <Text dim>
-                {p.filterInvalid
-                  ? "the !regex is invalid, so nothing is shown. fix the pattern (esc clears)"
-                  : p.filter
-                    ? "nothing matches the filter"
-                    : "no peers registered yet"}
-              </Text>
+              <Text dim>{rosterEmptyText({ filter: p.filter, filterInvalid: p.filterInvalid, fabric: p.fabric })}</Text>
             )}
             {p.rows.map((r, i) => (
               <Box key={r.key} onClick={() => p.onSelect(i)}>
@@ -99,6 +94,7 @@ export function HomeView(p: HomeViewProps) {
             focused={p.focusedPane === "inbox"}
             identityKnown={p.identityKnown}
             unreadable={p.inboxUnreadable}
+            fabric={p.fabric}
             seen={p.seen}
             owedOnly={p.owedOnly}
             onSelect={p.onInboxSelect}

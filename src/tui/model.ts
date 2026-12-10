@@ -540,3 +540,52 @@ export function peerPreview(
   }
   return { title: row.alias, rows };
 }
+
+/** What the dashboard knows about the broker: not asked yet, unreachable, or answering. */
+export type FabricState = "loading" | "down" | "up";
+
+export interface InboxState {
+  count: number;
+  owedOnly: boolean;
+  identityKnown: boolean;
+  unreadable: boolean; // this pass's peek failed
+  fabric: FabricState;
+}
+
+/**
+ * The inbox pane's title. A count is printed only when it was actually read:
+ * no identity, an unreachable broker and a refused peek each say so, because
+ * "0 pending" over any of them is a number nobody counted.
+ */
+export function inboxHeader(s: InboxState): string {
+  if (s.fabric === "loading") return "inbox · loading";
+  if (s.fabric === "down") return "inbox · broker down";
+  if (!s.identityKnown) return "inbox · no identity";
+  if (s.unreadable) return "inbox · unreadable";
+  return `inbox · ${s.count} ${s.owedOnly ? "owed" : "pending"}`;
+}
+
+/** The inbox pane's empty-state row, chosen from the state that made it empty. */
+export function inboxEmptyText(s: InboxState): string {
+  if (s.fabric === "loading") return "loading";
+  if (s.fabric === "down") return "broker down";
+  if (s.unreadable) return "unreadable · peek refused";
+  if (s.owedOnly) return "nothing owed. f shows everything";
+  if (s.identityKnown) return "nothing pending. all caught up";
+  return "read-only: @ to pick an identity";
+}
+
+/** The roster's empty-state row; an unreachable broker is not an empty fabric. */
+export function rosterEmptyText(s: { filter: string; filterInvalid: boolean; fabric: FabricState }): string {
+  if (s.fabric === "loading") return "loading";
+  if (s.fabric === "down") return "broker down";
+  if (s.filterInvalid) return "the !regex is invalid, so nothing is shown. fix the pattern (esc clears)";
+  if (s.filter) return "nothing matches the filter";
+  return "no peers registered yet";
+}
+
+/** The broker's state as the screens should word it: `at` is 0 until the first pass lands. */
+export function fabricState(snap: { brokerUp: boolean; at: number }): FabricState {
+  if (snap.brokerUp) return "up";
+  return snap.at > 0 ? "down" : "loading";
+}
