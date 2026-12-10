@@ -52,6 +52,8 @@ Inside a human turn, pasted blocks and injected tags are cut away before the wor
 
 **Not tamper-proof.** The transcript is a plain file, and any process running as this user can edit it. The same goes for the broker's database and socket. A process that does this defeats the check. The proof catches a paraphrased or invented approval, which is the failure actually seen. It does not stop a determined local attacker, since that would take keys and a signing service, and the owner asked for something simple.
 
+The CLI takes the invoking session ID from the shell environment. Processes on the same macOS account control their own environment and share access to the local credentials. The quote check protects a misled agent. A process that deliberately supplies another session’s ID falls outside that protection.
+
 **Not that a human pressed the keys.** Anything that types into the owner's terminal looks typed. So does a short paste the harness did not wrap in a pasted block.
 
 **Not checkable everywhere.** The transcript has to be on this machine and not yet cleaned up. If it is gone, `verify` fails with `transcript_missing`, because an unknown is never a pass.
