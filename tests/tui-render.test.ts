@@ -5,13 +5,19 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import React from "react";
 import { Box } from "ink-terminal";
 import { cellAtIndex } from "ink-terminal/core";
-// not in the package's public exports; this is the renderer's own off-screen paint
-import { renderToScreen } from "../node_modules/ink-terminal/src/react/render-to-screen.ts";
 import type { Message } from "../src/models.ts";
 import { MailPeek } from "../src/tui/views/browse.tsx";
+
+// The renderer's own off-screen paint is not in the package's public exports, so it is
+// loaded by file path (a variable path also keeps tsc from type-checking the package source).
+const paint = join(import.meta.dir, "../node_modules/ink-terminal/src/react/render-to-screen.ts");
+const { renderToScreen } = (await import(paint)) as {
+  renderToScreen: (el: React.ReactElement, width: number) => { screen: any; height: number };
+};
 
 function rows(el: React.ReactElement, width: number): string[] {
   const { screen, height } = renderToScreen(el, width);
