@@ -495,6 +495,18 @@ describe("over a real socket", () => {
     await expect(client.register("owner-approved", info)).resolves.toMatchObject({ replaced: true });
   });
 
+  test("a takeover falls back to the predecessor's credential when the owner session has expired", async () => {
+    setSession("sid-heir");
+    expect(await cli(["register", "heir"])).toBe(0); // the successor holds its own session token
+    await client.register("legacy-lane", { sessionId: "sid-legacy", cwd: "/w" });
+    client.useOwnerToken("expired-owner-session");
+    try {
+      await expect(client.register("legacy-lane", { sessionId: "sid-heir", cwd: "/w", takeover: true }))
+        .resolves.toMatchObject({ replaced: true });
+      expect(registry.get("legacy-lane")?.sessionId).toBe("sid-heir");
+    } finally { client.forgetOwnerToken(); }
+  });
+
   test("a dead process, an offline row or the same process hands the name over freely", async () => {
     await client.register("dead-pid", { sessionId: "sid-a", cwd: "/w", pid: 2147483646 });
     expect((await client.register("dead-pid", { sessionId: "sid-b", cwd: "/w", pid: process.pid })).replaced).toBe(true);

@@ -316,8 +316,18 @@ export class Client {
     const held = alias === OWNER ? undefined : (localSession ? readToken(sessionDir, sessionKey) : undefined)
       ?? this.registeredTokens.get(info.sessionId)
       ?? (info.takeover ? siblingToken ?? targetToken : targetToken ?? siblingToken);
-    const predecessorProof = info.takeover && alias !== OWNER ? this.ownerToken ?? targetToken : undefined;
-    const res = await this.call("register", { alias, ...info, predecessorProof }, alias, held);
+    // A takeover proves itself with the predecessor's own credential first, then the owner's
+    // session; either may have gone stale, so a refused proof falls through to the next one.
+    const proofs = info.takeover && alias !== OWNER ? [...new Set([targetToken, this.ownerToken].filter((t): t is string => !!t))] : [];
+    let res: any;
+    for (let i = 0; ; i++) {
+      try {
+        res = await this.call("register", { alias, ...info, predecessorProof: proofs[i] }, alias, held);
+        break;
+      } catch (e) {
+        if (!(e instanceof BrokerError && e.code === "alias_taken" && i + 1 < proofs.length)) throw e;
+      }
+    }
     if (alias !== OWNER && typeof res?.token === "string") {
       writeToken(this.tokensDir, alias, res.token);
       if (localSession) writeToken(sessionDir, sessionKey, res.token);
