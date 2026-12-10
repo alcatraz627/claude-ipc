@@ -15,6 +15,7 @@ const isPending = (s: Delivery["state"]): boolean =>
 
 export class MemoryBackend implements StorageBackend {
   private messages = new Map<string, Message>();
+  private replyNonces = new Set<string>();
   private deliveries = new Map<string, Delivery>();
   private awaiting = new Map<string, Awaiting>();
   private registry: RegistryEntry[] = [];
@@ -39,6 +40,12 @@ export class MemoryBackend implements StorageBackend {
 
   append(m: Message): void {
     if (!this.messages.has(m.id)) this.messages.set(m.id, { ...m });
+  }
+
+  claimReplyNonce(nonce: string): boolean {
+    if (this.replyNonces.has(nonce)) return false;
+    this.replyNonces.add(nonce);
+    return true;
   }
 
   get(id: string): Message | null {

@@ -91,7 +91,9 @@ The broker resolves the signed parent to a stored owner card or to a query or re
 
 A verified card is the owner's own message. It does not widen what the session may do, and a request still goes through accept or decline.
 
-Known limit: the same signed card can be delivered again to the session it was signed for until it expires. Frontdesk refuses a reused nonce at its own door, so this needs a process that can already send as `user`.
+For a broker `reply`, the owner supplies an `answer` card in `contextPtr.card`. Its parent must be the ID of the query or request addressed to `user`. The broker verifies the card against the asker and the reply body before delivery. It records the nonce with the response. A reused reply nonce returns `nonce_used` and leaves the inbox and ask alone. A reply without a card reads unsigned. Frontdesk can check the `SIGNED_REPLIES` export in `src/ownerCard.ts` for this capability.
+
+Known limit for `send`: the same signed card can be delivered again to the session it was signed for until it expires. Frontdesk refuses a reused nonce at its own door, so this needs a process that can already send as `user`.
 
 ## Relaying a card
 

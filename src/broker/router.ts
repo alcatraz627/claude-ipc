@@ -23,7 +23,7 @@ import {
 import { HUB_CONTRACT_VERSION, MAX_FRAME_BYTES, PROTOCOL_VERSION, type Request, type Response } from "../protocol.ts";
 import { checkLoginPassword } from "../loginCheck.ts";
 import { owesReply } from "../owed.ts";
-import { sameSignedCard } from "../ownerCard.ts";
+import { sameSignedCard, verifyOwnerCard } from "../ownerCard.ts";
 import type { StorageBackend } from "../storage/base.ts";
 import type { Registry } from "./registry.ts";
 
@@ -907,6 +907,7 @@ export class Router {
     const a = req.args as {
       from?: string;
       corrId?: string;
+      contextPtr?: Partial<ContextPtr>;
       body?: string;
       terminal?: boolean;
       status?: Status;
@@ -919,6 +920,36 @@ export class Router {
     const stamp = this.identityStamp(actor);
     this.registry.touchByAct(a.from); // an authorized reply is proof of life
     const origin = this.backend.originOf(a.corrId);
+    const card = a.contextPtr?.card;
+    let contextPtr = stamp;
+    if (card !== undefined) {
+      if (a.from !== "user") return fail("wrong_sender", "Only the owner can send a signed answer.");
+      if (!card || typeof card !== "object") return fail("incomplete", "The answer card is missing.");
+      if (card.verb !== "answer") return fail("wrong_verb", "A signed reply needs an answer card.");
+      if (
+        !origin?.conversationId || origin.toAlias !== "user" ||
+        (origin.kind !== "query" && origin.kind !== "request") || card.parent !== origin.id
+      ) {
+        return fail("wrong_parent", "The answer must name the query or request addressed to the owner.");
+      }
+      const cardParent = {
+        id: origin.id,
+        firstLine: origin.body.trim().split(/\r?\n/, 1)[0] ?? "",
+        conversationId: origin.conversationId,
+      };
+      const check = verifyOwnerCard(card, {
+        body: a.body ?? "",
+        self: origin.fromAlias,
+        cwd: this.registry.get(origin.fromAlias)?.cwd ?? "",
+        keysDir: config.ownerKeysDir,
+        now: this.now(),
+        conversationId: origin.conversationId,
+        cardParent,
+      });
+      if (!check.ok) return fail(check.code, check.detail);
+      if (!card.nonce?.trim()) return fail("incomplete", "The answer card needs a nonce.");
+      contextPtr = { sessionId: "svc:user", cwd: "", transcriptPath: "", card, cardParent };
+    }
     if (!origin) {
       const msg = this.backend.get(a.corrId);
       if (msg) {
@@ -990,33 +1021,38 @@ export class Router {
       body: a.body ?? "",
       conversationId: origin.conversationId,
       senderAuthenticated: !stamp,
-      contextPtr: stamp,
+      contextPtr,
     });
-    this.backend.append(resp);
-    this.backend.enqueue(resp.id, origin.fromAlias);
-    if (terminal && (aw === null || !aw.closed)) this.backend.closeAwaiting(a.corrId, "responded");
-    // A partial ("on it, 20 min") leaves the ask open on purpose. It is still an
-    // answer, so the recipient stops being chased — nudging someone who just told you
-    // they're working on it is a claim about their state that their own reply refutes.
-    if (!terminal) this.backend.deferNudge(a.corrId, this.now());
-    // Answering consumes the replier's own still-queued copy of the ask, or the
-    // turn-end push keeps reminding about an answered request (found live 2026-07-10).
-    this.backend.markConsumed(a.corrId, a.from);
-    // An ask delivered to a SIBLING alias of the replier (one session) is consumed
-    // there too, or the addressed alias keeps showing an answered ask as owed.
-    const fromSid = this.registry.get(a.from)?.sessionId ?? null;
-    if (
-      fromSid &&
-      origin.toAlias !== a.from &&
-      !isProjectAddress(origin.toAlias) &&
-      this.registry.get(origin.toAlias)?.sessionId === fromSid
-    ) {
-      this.backend.markConsumed(a.corrId, origin.toAlias);
-    }
-    // A project-addressed ask has its delivery row under the proj: address,
-    // not the replier's alias — consume that too, or every other member keeps
-    // seeing an already-answered ask as pending.
-    if (isProjectAddress(origin.toAlias)) this.backend.markConsumed(a.corrId, origin.toAlias);
+    const delivered = this.backend.withDeliveryTransaction(() => {
+      if (card?.nonce && !this.backend.claimReplyNonce(card.nonce)) return false;
+      this.backend.append(resp);
+      this.backend.enqueue(resp.id, origin.fromAlias);
+      if (terminal && (aw === null || !aw.closed)) this.backend.closeAwaiting(origin.id, "responded");
+      // A partial ("on it, 20 min") leaves the ask open on purpose. It is still an
+      // answer, so the recipient stops being chased — nudging someone who just told you
+      // they're working on it is a claim about their state that their own reply refutes.
+      if (!terminal) this.backend.deferNudge(origin.id, this.now());
+      // Answering consumes the replier's own still-queued copy of the ask, or the
+      // turn-end push keeps reminding about an answered request (found live 2026-07-10).
+      this.backend.markConsumed(origin.id, resp.fromAlias);
+      // An ask delivered to a SIBLING alias of the replier (one session) is consumed
+      // there too, or the addressed alias keeps showing an answered ask as owed.
+      const fromSid = this.registry.get(resp.fromAlias)?.sessionId ?? null;
+      if (
+        fromSid &&
+        origin.toAlias !== resp.fromAlias &&
+        !isProjectAddress(origin.toAlias) &&
+        this.registry.get(origin.toAlias)?.sessionId === fromSid
+      ) {
+        this.backend.markConsumed(origin.id, origin.toAlias);
+      }
+      // A project-addressed ask has its delivery row under the proj: address,
+      // not the replier's alias — consume that too, or every other member keeps
+      // seeing an already-answered ask as pending.
+      if (isProjectAddress(origin.toAlias)) this.backend.markConsumed(origin.id, origin.toAlias);
+      return true;
+    });
+    if (!delivered) return fail("nonce_used", "This answer nonce has already been used.");
     this.notify(origin.fromAlias);
     // Say who the answer is waiting on if the asker has gone dark — a reply into
     // a dead session's mailbox reads as delivered while nobody may ever read it.

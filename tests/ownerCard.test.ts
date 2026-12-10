@@ -219,6 +219,116 @@ test("the vector shared with frontdesk verifies here too", () => {
   expect(verifyOwnerCard({ ...c, text: `${c.text}!` }, { ...ctx, body: `x\n\n${c.text}!` })).toMatchObject({ ok: false, code: "bad_signature" });
 });
 
+test("frontdesk can feature-detect signed replies", async () => {
+  const features = await import("../src/ownerCard.ts");
+  expect(features.SIGNED_REPLIES).toBe(true);
+});
+
+describe("signed replies through the broker socket", () => {
+  for (const store of ["memory", "sqlite"]) {
+    let db: string;
+    let backend: MemoryBackend | SqliteBackend;
+    let broker: ReturnType<typeof startBroker>;
+    let client: Client;
+    let wakes: string[];
+    let corrId: string;
+    const open = () => {
+      backend = store === "memory" ? new MemoryBackend() : new SqliteBackend(db);
+      const registry = new Registry(backend, () => NOW, { idleS: 300, offlineS: 1800 });
+      const router = new Router(backend, registry, () => NOW, () => crypto.randomUUID(), null,
+        (alias) => wakes.push(alias), {}, false, null, 600, OWNER_CHECK);
+      const sock = join(dir, `answers-${store}.sock`);
+      broker = startBroker({ router, socketPath: sock });
+      client = new Client(sock, undefined, join(dir, `answer-tokens-${store}`));
+    };
+    const close = () => { broker.stop(); backend.close(); };
+    const answer = (over: Partial<OwnerCard> = {}) =>
+      card({ verb: "answer", parent: corrId, nonce: corrId, text: "Approve", ...over });
+    const reply = (c: OwnerCard, body = "Approve", from = "user") =>
+      client.reply({ corrId, from, body, contextPtr: ptr(c) });
+
+    describe(store, () => {
+      beforeEach(async () => {
+        wakes = [];
+        db = join(dir, crypto.randomUUID() + ".sqlite");
+        open();
+        await client.register("me", { sessionId: "sid-me", cwd: "/work/alpha" });
+        await client.unlockOwner("owner-pw");
+        await client.register("user", { sessionId: "svc:user", cwd: "/", service: true });
+        ({ msgId: corrId } = await client.send({ from: "me", to: "user", kind: "request",
+          body: "Approve ‹draft› ⟨one⟩?\nPrivate second line", conversationId: "review-thread" }));
+        wakes.length = 0;
+      });
+      afterEach(close);
+
+      test("the answer settles the ask, wakes the asker, and renders the stored parent", async () => {
+        const c = answer({ session: null, project: "/work/alpha" });
+        await reply(c, `Owner answer ${c.id} on ${corrId}\n\nApprove`);
+        expect(wakes).toEqual(["me"]);
+        expect((await client.status(corrId, "me")).awaiting.state).toBe("responded");
+        expect((await client.check("user")).messages).toHaveLength(0);
+        const { messages } = await client.check("me");
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toMatchObject({ kind: "response", corrId, conversationId: "review-thread",
+          terminal: true, contextPtr: { card: c, cardParent: { id: corrId, conversationId: "review-thread" } } });
+        const frame = formatMessages(messages, "me", "/work/alpha");
+        expect(frame).toContain(`⟨response from user · owner, verified · signed card · re ${corrId}⟩`);
+        expect(frame).toContain(`Parent ${corrId}: Approve ‹draft› ‹one›?`);
+        expect(frame).not.toContain("Private second line");
+      });
+
+      test("a refused card leaves the ask, inbox, and wake untouched", async () => {
+        const c = answer();
+        const invalid: [OwnerCard, string][] = [
+          [{ ...c, text: "Reject" }, "bad_signature"], [answer({ parent: "other-ask" }), "wrong_parent"],
+          [answer({ verb: "followup" }), "wrong_verb"], [answer({ expires: NOW }), "expired"],
+          [answer({ nonce: "" }), "incomplete"], [answer({ session: "another-agent" }), "other_session"],
+          [answer({ session: null, project: "/elsewhere" }), "other_project"], [{ ...c, sig: null }, "unsigned"],
+          [{ ...c, sig: { ...c.sig!, key_id: "missing" } }, "unknown_key"],
+        ];
+        for (const [bad, code] of invalid) await expect(reply(bad)).rejects.toMatchObject({ code });
+        await expect(reply(c, "Reject")).rejects.toMatchObject({ code: "body_differs" });
+        await expect(reply(c, "Approve", "me")).rejects.toMatchObject({ code: "wrong_sender" });
+        expect(wakes).toEqual([]);
+        expect((await client.check("me")).messages).toHaveLength(0);
+        expect((await client.status(corrId, "me")).awaiting.state).toBe("open");
+        await reply(c);
+      });
+
+      test("a signed reply requires an owner session and a query or request addressed to user", async () => {
+        const guest = new Client(broker.socketPath, undefined, join(dir, "guest-tokens"));
+        await expect(guest.reply({ from: "user", corrId, body: "Approve", contextPtr: { card: answer() } }))
+          .rejects.toMatchObject({ code: "unauthorized" });
+        const { msgId } = await client.send({ from: "me", to: "user", kind: "inform", body: "Draft ready." });
+        await expect(client.reply({ from: "user", corrId: msgId, body: "Approve",
+          contextPtr: { card: answer({ parent: msgId }) } })).rejects.toMatchObject({ code: "wrong_parent" });
+        expect((await client.check("me")).messages).toHaveLength(0);
+      });
+
+      test("a spent reply nonce cannot wake twice or settle a different ask", async () => {
+        const c = answer();
+        await reply(c);
+        if (store === "sqlite") {
+          close();
+          open();
+          await client.unlockOwner("owner-pw");
+        }
+        await expect(reply(c)).rejects.toMatchObject({ code: "nonce_used" });
+        ({ msgId: corrId } = await client.send({ from: "me", to: "user", kind: "query", body: "Approve again?" }));
+        await expect(reply(answer({ nonce: c.nonce }))).rejects.toMatchObject({ code: "nonce_used" });
+        expect(wakes.filter((alias) => alias === "me")).toHaveLength(1);
+        expect((await client.status(corrId, "me")).awaiting.state).toBe("open");
+      });
+
+      test("an owner reply without a card stays unsigned", async () => {
+        await client.reply({ from: "user", corrId, body: "Reject" });
+        expect(formatMessages((await client.check("me")).messages, "me"))
+          .toContain(`⟨response from user · unverified · unsigned · re ${corrId}⟩ Reject`);
+      });
+    });
+  }
+});
+
 describe("a card survives the trip through the broker", () => {
   for (const [name, make] of [["memory", () => new MemoryBackend()], ["sqlite", () => new SqliteBackend(join(dir, `rt-${Math.random().toString(36).slice(2)}.sqlite`))]] as const) {
     for (const kind of ["inform", "request"] as const) {

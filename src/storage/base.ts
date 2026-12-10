@@ -9,6 +9,8 @@ import type { Awaiting, Delivery, Grant, Message, OwnerSession, RegistryEntry } 
 export interface StorageBackend {
   // messages — immutable facts
   append(m: Message): void; // idempotent on id
+  /** Inside the reply delivery transaction, claim a nonce once across owner answers. */
+  claimReplyNonce(nonce: string): boolean;
   get(id: string): Message | null;
 
   // per-recipient delivery + consent

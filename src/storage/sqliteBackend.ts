@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS ix_msg_corr ON messages(corr_id);
 CREATE INDEX IF NOT EXISTS ix_msg_ts   ON messages(ts);
 
+CREATE TABLE IF NOT EXISTS signed_reply_nonces (nonce TEXT PRIMARY KEY);
+
 CREATE TABLE IF NOT EXISTS deliveries (
   msg_id TEXT, to_alias TEXT, via TEXT, state TEXT, ts REAL,
   PRIMARY KEY (msg_id, to_alias));
@@ -269,6 +271,10 @@ export class SqliteBackend implements StorageBackend {
         m.ts,
         m.senderAuthenticated ? 1 : null,
       );
+  }
+
+  claimReplyNonce(nonce: string): boolean {
+    return this.db.query("INSERT OR IGNORE INTO signed_reply_nonces (nonce) VALUES (?)").run(nonce).changes === 1;
   }
 
   get(id: string): Message | null {

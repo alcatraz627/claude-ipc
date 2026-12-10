@@ -405,6 +405,7 @@ export class Client {
   reply(args: {
     from: string;
     corrId: string;
+    contextPtr?: Partial<ContextPtr>;
     body?: string;
     terminal?: boolean;
     status?: "ok" | "error";

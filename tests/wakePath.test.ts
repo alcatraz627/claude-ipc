@@ -9,6 +9,11 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, readFileSync, existsSync } from "node:fs";
+import { createSign, generateKeyPairSync } from "node:crypto";
+import { config } from "../src/config.ts";
+import type { OwnerCard } from "../src/models.ts";
+import { cardSignedBytes } from "../src/ownerCard.ts";
+import { formatMessages } from "../src/hooks/shared.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
@@ -44,7 +49,8 @@ function makeRig(): Rig {
   const now = (): number => Math.floor(Date.now() / 1000);
   const registry = new Registry(backend, now, { idleS: 300, offlineS: 1800 });
   let n = 0;
-  const router = new Router(backend, registry, now, () => `msg-w${++n}`, null, () => {}, {}, false, null);
+  const router = new Router(backend, registry, now, () => `msg-w${++n}`, null, () => {}, {}, false, null, 600,
+    { checkPassword: async (password) => password === "test-login" });
   const broker = startBroker({ router, socketPath: sock });
 
   // The watcher shells out to `claude-ipc`; point it at the source CLI.
@@ -124,6 +130,37 @@ describe("the wake path wakes an idle session", () => {
     const wake = await waitForWake(w, /migration safe/);
     expect(wake).toBeTruthy();
     expect(wake).toContain("alice");
+  }, 30_000);
+
+  test("a signed answer closes the request and wakes its asker with the owner's response", async () => {
+    const { client, home } = rig;
+    await client.register("bob", { sessionId: "s-bob", cwd: "/w" });
+    await client.unlockOwner("test-login");
+    await client.register("user", { sessionId: "svc:user", cwd: "/", service: true });
+    bindAlias("s-bob", "bob");
+    const watcher = startWatcher("s-bob");
+    await sleep(TICK * 1500);
+
+    const { msgId } = await client.send({ from: "bob", to: "user", kind: "request", body: "Approve the draft?\nDetails" });
+    const now = Math.floor(Date.now() / 1000);
+    const card: OwnerCard = { id: "approval", verb: "answer", parent: msgId, session: "bob",
+      text: "Approve the draft.", created: now, expires: now + 60, nonce: "draft-answer", sig: null };
+    const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    writeFileSync(join(home, "test.pem"), pair.publicKey.export({ type: "spki", format: "pem" }));
+    card.sig = { key_id: "test", alg: "ES256", value: createSign("SHA256").update(cardSignedBytes(card)).sign(pair.privateKey, "base64") };
+    const settings = config as { ownerKeysDir: string };
+    const previous = settings.ownerKeysDir;
+    try {
+      settings.ownerKeysDir = home;
+      await client.reply({ from: "user", corrId: msgId, body: card.text, contextPtr: { card } });
+      expect(await waitForWake(watcher, /Approve the draft\./)).toContain("user");
+      expect((await client.status(msgId, "bob")).awaiting.state).toBe("responded");
+      const frame = formatMessages((await client.check("bob")).messages, "bob", "/w");
+      expect(frame).toContain("owner, verified · signed card");
+      expect(frame).toContain(`Parent ${msgId}: Approve the draft?`);
+    } finally {
+      settings.ownerKeysDir = previous;
+    }
   }, 30_000);
 
   test("an inform does NOT wake it — a wake costs a turn, and nothing is owed", async () => {

@@ -11,6 +11,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { ContextPtr, OwnerCard } from "./models.ts";
 
+export const SIGNED_REPLIES = true;
+
 const KEY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Verbs that answer something already said: a follow-up on a card, an answer to an agent's question. */
