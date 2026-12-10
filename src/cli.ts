@@ -6,11 +6,7 @@
 
 import { readFileSync } from "node:fs";
 import { readAliasForSession, writeAliasForSession } from "./aliasStore.ts";
-import {
-  authorityVerdict,
-  ownerTerminalStamp,
-  USER_SENTINEL,
-} from "./authority.ts";
+import { ownerTerminalStamp, TIER_RULE, trustOf, USER_SENTINEL } from "./authority.ts";
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
 import { cardLines, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
@@ -32,9 +28,13 @@ import { resolveSessionPid } from "./sessionPid.ts";
 export function railIfPeerMail(box: unknown): void {
   const msgs = (box as { messages?: { id?: string; kind?: string; fromAlias?: string; toAlias?: string; body?: string; contextPtr?: ContextPtr | null }[] })?.messages ?? [];
   for (const m of msgs) {
-    const verdict = authorityVerdict({ fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
-    if (verdict) console.error(`\n${m.id} from ${m.fromAlias}: ${verdict.tag}. ${verdict.detail}`);
-    const lines = cardLines({ id: m.id ?? "", fromAlias: m.fromAlias ?? "", contextPtr: m.contextPtr, kind: m.kind }, verdict?.failed === true);
+    const trust = trustOf({ fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
+    // A plain colleague's mail is the default and says nothing here; the rest name their tier.
+    if (trust && (trust.tier !== "colleague" || trust.coordinator || trust.detail)) {
+      const rule = TIER_RULE[trust.coordinator ? "coordinator" : trust.tier];
+      console.error(`\n${m.id} from ${m.fromAlias}: ${trust.tag}. ${trust.detail ?? rule}`);
+    }
+    const lines = cardLines({ id: m.id ?? "", fromAlias: m.fromAlias ?? "", contextPtr: m.contextPtr, kind: m.kind }, trust?.tier === "unverified");
     if (lines.length) console.error(lines.map((l) => l.trim()).join("\n"));
   }
 }
@@ -1317,10 +1317,10 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
         if (m.conversationId) out(`conversation ${m.conversationId}`);
         out("");
         out(m.body || "(empty body)");
-        const authority = authorityVerdict({ ...m, self: m.toAlias });
-        if (authority) {
+        const trust = trustOf({ ...m, self: m.toAlias });
+        if (trust) {
           out("");
-          out(`${authority.tag}. ${authority.detail}`);
+          out(`${trust.tag}. ${trust.detail ?? TIER_RULE[trust.coordinator ? "coordinator" : trust.tier]}`);
         }
         if (st.responses.length) {
           out("");

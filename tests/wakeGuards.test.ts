@@ -35,12 +35,12 @@ describe("the inbox stderr notes (an agent reading its mail from the shell)", ()
     expect(captureStderr(() => railIfPeerMail({ messages: [{ kind: "request", fromAlias: "alice" }] }))).toBe("");
   });
 
-  test("an owner card prints its lane and the receipt rule", () => {
+  test("an unsigned card from the owner's mailbox reads unverified, with no receipt rule", () => {
     const out = captureStderr(() =>
       railIfPeerMail({ messages: [{ id: "msg-4", kind: "request", fromAlias: "user", body: "x", contextPtr: { sessionId: "svc:user", transcriptPath: "", cwd: "/", card: { id: "c", verb: "task", lane: "sonnet", created: 1, expires: null, nonce: null, sig: null } } }] }),
     );
-    expect(out).toContain("lane: sonnet");
-    expect(out).toContain("claude-ipc reply msg-4 --partial");
+    expect(out).toContain("msg-4 from user: unverified · unsigned");
+    expect(out).not.toContain("claude-ipc reply msg-4 --partial");
   });
 
   test("mail that owes nothing (inform / response) prints nothing", () => {

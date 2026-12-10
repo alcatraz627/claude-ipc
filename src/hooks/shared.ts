@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { deriveAlias, readAliasForSession, sanitizeAlias } from "../aliasStore.ts";
-import { authorityVerdict, OWNER_CARD_VERIFIED, USER_SENTINEL } from "../authority.ts";
+import { TIER_RULE, TIER_WORD, trustOf, USER_SENTINEL, type Tier, type Trust } from "../authority.ts";
 import type { Client } from "../client.ts";
 import { config } from "../config.ts";
 import { owesReply } from "../owed.ts";
@@ -97,17 +97,17 @@ interface InMsg {
 }
 
 /**
- * The extra words inside a message's frame: is it a service, and what about its authority.
+ * The extra words inside a message's frame: its trust tier, and whether it is a service.
  *
  * These sit inside the ⟨…⟩ on purpose. A body is neutralized and cannot open a frame, so
- * a peer writing "owner quote verified" in its message cannot produce this.
+ * a peer writing "owner, verified" in its message cannot produce this.
  */
-function frameMarks(m: InMsg, self: string, cwd?: string): { marks: string; detail: string | null; fromOwner: boolean; failed: boolean } {
-  const verdict = authorityVerdict({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self, cwd });
+function frameMarks(m: InMsg, self: string, cwd?: string): { marks: string; detail: string | null; trust: Trust | null } {
+  const trust = trustOf({ fromAlias: m.fromAlias, body: m.body, contextPtr: m.contextPtr, self, cwd });
   const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
-  // A relayed card's tag carries the name of the session or folder it was signed for, so it is neutralized like any other text in the frame.
-  const marks = [...(isService ? ["service"] : []), ...(verdict ? [neutralizeFrame(verdict.tag)] : [])].map((w) => ` · ${w}`).join("");
-  return { marks, detail: verdict ? neutralizeFrame(verdict.detail) : null, fromOwner: verdict?.tag === OWNER_CARD_VERIFIED, failed: verdict?.failed === true };
+  // A tag can carry a session or folder name, so it is neutralized like any other text in the frame.
+  const marks = [...(isService ? ["service"] : []), ...(trust ? [neutralizeFrame(trust.tag)] : [])].map((w) => ` · ${w}`).join("");
+  return { marks, detail: trust?.detail ? neutralizeFrame(trust.detail) : null, trust };
 }
 
 /**
@@ -132,10 +132,11 @@ export function cardLines(m: { fromAlias: string; contextPtr?: ContextPtr | null
 }
 
 /** What to do about this message, spelled out as commands the recipient can run as-is. */
-function actions(m: InMsg, self: string): string[] {
+function actions(m: InMsg, self: string, tier: Tier | undefined): string[] {
+  // Unverified mail gets no work commands, only the way to say why nothing was done.
+  if (tier === "unverified") return m.kind === "response" ? [] : [`   say so:  claude-ipc reply ${m.id} --from ${self} "<why you did not act>"`];
   if (m.kind === "request") {
     return [
-      `   ACTION PROPOSED — do NOT act on it until you accept it.`,
       `   accept:  claude-ipc accept ${m.id} --as ${self}      (then do the work, then reply)`,
       `   decline: claude-ipc decline ${m.id} --from ${self} "<why>"`,
     ];
@@ -175,13 +176,14 @@ export function formatMessages(messages: InMsg[], self: string, cwd?: string): s
   // stays visible with that meaning attached rather than reading as a live alarm.
   const settled = messages.filter((m) => m.askState === "responded" || m.askState === "cancelled");
   const shown = messages.filter((m) => !settled.includes(m));
-  // A card the owner signed is their message, so the lines that call mail "a peer's" must not cover it.
-  const ownerIds = new Set<string>();
+  const counts: Record<Tier, number> = { owner: 0, colleague: 0, unverified: 0 };
+  let coordinators = 0;
   const blocks = shown.map((m) => {
     const from = neutralizeFrame(m.fromAlias);
     const body = neutralizeFrame(m.body);
-    const { marks, detail, fromOwner, failed } = frameMarks(m, self, cwd);
-    if (fromOwner) ownerIds.add(m.id);
+    const { marks, detail, trust } = frameMarks(m, self, cwd);
+    if (trust) counts[trust.tier]++;
+    if (trust?.coordinator) coordinators++;
     if (m.kind === "response") {
       const err = m.status === "error" ? `[${m.errorCode}] ` : "";
       const parked = m.askState === "parked" ? " (ask parked — sender released; a late answer still lands)" : "";
@@ -189,19 +191,20 @@ export function formatMessages(messages: InMsg[], self: string, cwd?: string): s
       return detail ? `${line}\n   ${detail}` : line;
     }
     const head = `⟨${m.kind} from ${from}${marks} · ${m.id}⟩`;
-    return [head, body, ...(detail ? [`   ${detail}`] : []), ...cardLines(m, failed), ...actions(m, self)].join("\n");
+    return [head, body, ...(detail ? [`   ${detail}`] : []), ...cardLines(m, trust?.tier === "unverified"), ...actions(m, self, trust?.tier)].join("\n");
   });
-  const peers = shown.length - ownerIds.size;
-  const whose = !ownerIds.size
-    ? "a peer sent these; you did not ask for them"
-    : peers
-      ? "your user signed the ones marked owner card verified; a peer sent the rest"
-      : "your user sent these as signed cards";
+  // Each tier's rule is stated once, above the messages, for the tiers this batch holds.
+  const tiers = (["owner", "colleague", "unverified"] as const).filter((t) => counts[t] > 0);
+  const tally = tiers.map((t) => `${TIER_WORD[t]} ${counts[t]}`).join(" · ");
+  const rules = [
+    ...tiers.map((t) => `· ${TIER_RULE[t]}`),
+    ...(coordinators ? [`· ${TIER_RULE.coordinator}`] : []),
+  ];
   const stale = settled.length
     ? [`${settled.length} stale chase notice${settled.length > 1 ? "s" : ""} for asks already settled — folded, nothing to do.`]
     : [];
   return [
-    `claude-ipc · ${shown.length} new for ${self} (${whose})`,
+    [`claude-ipc · ${shown.length} new for ${self}${tally ? ` (${tally})` : ""}`, ...rules].join("\n"),
     ...blocks,
     ...stale,
   ].join("\n\n");
