@@ -193,6 +193,7 @@ describe("CLI verbs: show / owed / feedback", () => {
     const text = errs.join("\n");
     expect(text).toContain("claude-ipc who nosuchalias-zz");
     expect(text).not.toContain("claude-ipc register");
+    expect(text.match(/try:/g)).toBeNull(); // the broker already named the next command, so no second one is added
   });
 
   test("prune names who goes before anyone goes, and --dry-run changes nothing", async () => {

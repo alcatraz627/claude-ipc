@@ -410,6 +410,7 @@ class OwnerPromptError extends Error {}
 function failureLine(e: unknown, cmd: string): string {
   const text = e instanceof BrokerError ? e.detail : e instanceof Error ? e.message : String(e);
   if (!(e instanceof BrokerError) && /ENOENT|ECONNREFUSED|socket/i.test(text)) return "broker unreachable · try: claude-ipc daemon start";
+  if (text.includes("claude-ipc ")) return text; // the broker already named the next command
   return `${text} · try: claude-ipc help ${cmd}`;
 }
 
