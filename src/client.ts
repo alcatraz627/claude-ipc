@@ -181,6 +181,7 @@ export class Client {
    * written to the shared tokens folder. A wrong password throws `unauthorized`.
    */
   async unlockOwner(password: string, opts: { label?: string; keep?: boolean; ttlS?: number } = {}): Promise<string> {
+    this.forgetOwnerToken();
     const args = { password, label: opts.label, keep: opts.keep === true, ...(opts.ttlS ? { ttlS: opts.ttlS } : {}) };
     const res = await request(this.socketPath, { v: PROTOCOL_VERSION, op: "unlock", args }, 15_000);
     if (!res.ok) throw new BrokerError(res.error.code, res.error.message, res.error.data);
@@ -193,6 +194,10 @@ export class Client {
   /** Act as the owner with a token frontdesk kept from its one-time unlock. Held in memory only. */
   useOwnerToken(token: string): void {
     this.ownerToken = token;
+  }
+
+  forgetOwnerToken(): void {
+    this.ownerToken = undefined;
   }
 
   /** Does this client hold an owner session? */

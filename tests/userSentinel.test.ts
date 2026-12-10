@@ -175,6 +175,9 @@ describe("the owner view: the login password opens every mailbox", () => {
       const target = selectedMailbox(desk, "owner", "user", "orphans", undefined, { alias: "agent-a" });
       expect((await target!.fetch()).messages.map((m: { body: string }) => m.body)).toEqual(["the parser is green"]);
       expect((await agents.check("agent-a")).messages).toHaveLength(1);
+      expect(await unlockOwner("invalid", desk)).toBeNull();
+      expect(desk.isOwner).toBe(false);
+      await expect(desk.peekAsOwner("agent-a")).rejects.toThrow();
       const shut = await fetchFabric(desk, undefined, false, false);
       expect(shut.peerInboxes.get("agent-b")).toBeNull(); // without the owner view, not ours to read
       await expect(desk.check("agent-a", true)).rejects.toThrow(/unauthorized/); // the owner looks; it never takes the mail

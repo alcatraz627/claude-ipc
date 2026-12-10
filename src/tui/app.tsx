@@ -504,6 +504,7 @@ function App({ client }: { client: Client }) {
 
   /** Check the typed password, then open the owner's view or say it was wrong. The typed text is dropped either way. */
   async function submitPassword(value: string): Promise<void> {
+    setIdentity(null);
     setModal({ t: "password", value: "", checking: true });
     let owner: Identity | null = null;
     let failed = false;
@@ -598,6 +599,7 @@ function App({ client }: { client: Client }) {
       }
       if (modal.t === "identity") {
         if (key.escape) {
+          client.forgetOwnerToken();
           setIdentity(null);
           setIdentitySettled(true);
           setModal(null);
@@ -620,6 +622,7 @@ function App({ client }: { client: Client }) {
           const alias = modal.candidates[modal.sel]!.alias;
           // The owner's identity opens only past the macOS login password.
           if (alias === USER_SENTINEL) return setModal({ t: "password", value: "", checking: false });
+          client.forgetOwnerToken();
           setIdentity({ alias, mode: "acting-as" });
           setIdentitySettled(true);
           setModal(null);
