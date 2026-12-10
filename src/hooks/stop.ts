@@ -22,10 +22,15 @@ interface Ask {
   kind: string;
   fromAlias: string;
   body: string;
+  ts?: number;
   toAlias?: string;
   replyByS?: number | null;
-  contextPtr?: { sessionId?: string } | null;
+  contextPtr?: { sessionId?: string; wake?: boolean } | null;
 }
+
+/** How many unread messages, or how old the oldest, before the turn end says something. */
+export const BACKLOG_COUNT = 10;
+export const BACKLOG_AGE_S = 3 * 3600;
 
 interface OwedRow {
   corr_id: string;
@@ -69,10 +74,20 @@ function markBlocked(id: string): boolean {
 
 const preview = (body: string): string => (body.length > 140 ? `${body.slice(0, 140)}…` : body);
 
+/** A notice its sender asked to wake the session: nothing is owed, but it should be seen. */
+const wantsWake = (m: Ask): boolean => m.kind === "inform" && m.contextPtr?.wake === true;
+
 /** The one-time turn-end block: name the sender, the ask, and how to answer it. */
 function blockReason(fresh: Ask[], self: string): string {
-  const m = fresh[0] as Ask;
+  const m = (fresh.find((x) => owesReply(x)) ?? fresh[0]) as Ask;
   const more = fresh.length > 1 ? ` (+${fresh.length - 1} more waiting)` : "";
+  if (!owesReply(m)) {
+    return (
+      `${m.fromAlias} sent you a notice meant to wake you${more}: "${preview(m.body)}" (${m.id}). ` +
+      `Read it with: claude-ipc inbox ${self}; end it with: claude-ipc done ${m.id}. ` +
+      `This turn-end reminder fires once for this message.`
+    );
+  }
   const decline = m.kind === "request" ? ", or ipc_accept / decline it" : "";
   return (
     `${m.fromAlias} sent you ${m.kind === "inform" ? "an" : "a"} ${m.kind} you haven't answered${more}: "${preview(m.body)}" (${m.id}). ` +
@@ -92,11 +107,14 @@ function blockReason(fresh: Ask[], self: string): string {
  * to a quiet reminder so we never fight the platform's consecutive-block cap.
  */
 export function decidePush(pending: Ask[], self: string, wasBlocked: (id: string) => boolean): PushDecision {
-  const asks = pending.filter((m) => owesReply(m) && m.replyByS !== null);
+  const asks = pending.filter((m) => (owesReply(m) && m.replyByS !== null) || wantsWake(m));
   if (asks.length === 0) return { kind: "none" };
   const fresh = asks.filter((m) => !wasBlocked(m.id));
   if (fresh.length > 0) return { kind: "block", reason: blockReason(fresh, self), mark: fresh.map((m) => m.id) };
-  const items = asks.map((m) => `${m.fromAlias}'s ${m.kind} (${m.id})`).join(", ");
+  // A wake notice owes nothing, so once it has had its one block it is not mentioned again.
+  const owed = asks.filter((m) => owesReply(m));
+  if (owed.length === 0) return { kind: "none" };
+  const items = owed.map((m) => `${m.fromAlias}'s ${m.kind} (${m.id})`).join(", ");
   return { kind: "remind", context: `Still awaiting your reply: ${items}. Use claude-ipc reply … or decline.` };
 }
 
@@ -116,6 +134,45 @@ export function applyPush(
   if (d.kind !== "block") return { kind: "none" };
   const recorded = d.mark.map(record).every(Boolean);
   return recorded ? { kind: "block", reason: d.reason } : { kind: "context", text: d.reason };
+}
+
+const ageWords = (s: number): string => (s >= 3600 ? `${Math.floor(s / 3600)}h` : `${Math.max(1, Math.floor(s / 60))}m`);
+
+/**
+ * The one-line backlog reminder, or null while the box is small and young.
+ *
+ * It counts mail addressed to this session only: project mail is shared, so it is
+ * not this session's backlog. The line names who the unread mail is from, so the
+ * reader can tell a pile of bot notices from a person waiting.
+ */
+export function decideBacklog(pending: Ask[], self: string, nowS: number): string | null {
+  const mine = pending.filter((m) => !m.toAlias?.startsWith("proj:"));
+  if (mine.length === 0) return null;
+  const oldest = Math.min(...mine.map((m) => m.ts ?? nowS));
+  const age = Math.max(0, nowS - oldest);
+  if (mine.length <= BACKLOG_COUNT && age <= BACKLOG_AGE_S) return null;
+  const bySender = new Map<string, number>();
+  for (const m of mine) bySender.set(m.fromAlias, (bySender.get(m.fromAlias) ?? 0) + 1);
+  const ranked = [...bySender].sort((a, b) => b[1] - a[1]);
+  const shown = ranked.slice(0, 4).map(([from, n]) => `${from} ${n}`);
+  const rest = ranked.length > 4 ? `, +${ranked.length - 4} more senders` : "";
+  return (
+    `claude-ipc: ${mine.length} unread for ${self}, the oldest ${ageWords(age)} old (${shown.join(", ")}${rest}). ` +
+    `Clear them now: read with claude-ipc inbox ${self}, end each handled one with claude-ipc done <id>, ` +
+    `or end the lot with claude-ipc inbox ${self} --consume. This reminder fires once for this session.`
+  );
+}
+
+/** Claim the one backlog reminder this session gets. Distinguishes "already sent" from "cannot record it". */
+function claimBacklogNudge(sessionKey: string): "claimed" | "already" | "unwritable" {
+  const dir = join(config.metaDir, "backlog-nudged");
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, encodeURIComponent(sessionKey)), String(Date.now()), { flag: "wx" });
+    return "claimed";
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EEXIST" ? "already" : "unwritable";
+  }
 }
 
 export async function main(): Promise<void> {
@@ -152,8 +209,17 @@ export async function main(): Promise<void> {
       }
     }
     const out = applyPush(decidePush(pending, alias, alreadyBlocked), markBlocked);
-    if (out.kind === "block") process.stdout.write(JSON.stringify({ decision: "block", reason: out.reason }));
-    else if (out.kind === "context") emitContext("Stop", out.text);
+    if (out.kind === "block") {
+      process.stdout.write(JSON.stringify({ decision: "block", reason: out.reason }));
+    } else {
+      // No fresh ask holds the turn, so it may end, unless the unread pile has grown large or old.
+      // An ask already reminded about does not hide the pile: a long-open one is how piles form.
+      const backlog = decideBacklog(pending, alias, Math.floor(Date.now() / 1000));
+      const claim = backlog ? claimBacklogNudge(input.session_id ?? alias) : "already";
+      if (backlog && claim === "claimed") process.stdout.write(JSON.stringify({ decision: "block", reason: backlog }));
+      else if (backlog && claim === "unwritable") emitContext("Stop", backlog);
+      else if (out.kind === "context") emitContext("Stop", out.text);
+    }
   } catch {
     // broker down or check failed — never block the turn
   }

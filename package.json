@@ -14,7 +14,7 @@
     "lint": "tsc --noEmit",
     "gate": "tsc --noEmit && bun test",
     "build:cli": "bun build src/cli.ts --compile --outfile dist/claude-ipc",
-    "build:hooks": "bun build src/hooks/userPromptSubmit.ts --compile --outfile dist/ipc-ups && bun build src/hooks/sessionStart.ts --compile --outfile dist/ipc-session-start && bun build src/hooks/stop.ts --compile --outfile dist/ipc-stop && bun build src/hooks/sessionEnd.ts --compile --outfile dist/ipc-session-end",
+    "build:hooks": "bun build src/hooks/userPromptSubmit.ts --compile --outfile dist/ipc-ups && bun build src/hooks/postToolUse.ts --compile --outfile dist/ipc-post-tool &&bun build src/hooks/sessionStart.ts --compile --outfile dist/ipc-session-start && bun build src/hooks/stop.ts --compile --outfile dist/ipc-stop && bun build src/hooks/sessionEnd.ts --compile --outfile dist/ipc-session-end",
     "build": "bun run gate && bun run build:cli && bun run build:hooks && bun scripts/dist-check.ts"
   },
   "dependencies": {

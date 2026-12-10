@@ -104,6 +104,8 @@ export class Router {
           return this.decline(req);
         case "snooze":
           return this.snooze(req);
+        case "done":
+          return this.done(req);
         case "cancel":
           return this.cancel(req);
         case "await":
@@ -389,6 +391,7 @@ export class Router {
       replyByS?: number | null; // null = opted out; undefined = use the default
       contextPtr?: ContextPtr;
       expectReply?: boolean; // an inform the sender wants answered: owed like a query
+      wake?: boolean; // an inform that wakes an idle recipient, with nothing owed
     };
     if (!a.from || !a.to) return fail("bad_args", "send needs from + to");
     // "ipc" has no token, so requireOwner can't protect it — but it IS the broker's
@@ -432,6 +435,12 @@ export class Router {
         "bad_args",
         "--expect-reply needs one named recipient or a project lane: a broadcast has nobody to chase. Nothing was sent.",
       );
+    }
+    // Only an inform needs the flag (a query or request already wakes), and a broadcast
+    // that woke every live session would cost each of them a turn.
+    const wake = a.wake === true && a.kind === "inform";
+    if (wake && a.to === "*") {
+      return fail("bad_args", "--wake needs one named recipient or a project lane: a broadcast would wake every session. Nothing was sent.");
     }
 
     // A project address needs no registered peer — the mailbox IS the address,
@@ -505,6 +514,15 @@ export class Router {
     // asked under can pass to another session before the owner's signed answer arrives.
     if (a.to === "user" && (a.kind === "query" || a.kind === "request") && sender && !actor.unverified) {
       contextPtr = { transcriptPath: "", cwd: sender.cwd, sessionId: "", ...contextPtr, askerSession: sender.sessionId };
+    }
+    if (wake) {
+      contextPtr = {
+        transcriptPath: "",
+        cwd: sender?.cwd ?? "",
+        ...contextPtr,
+        sessionId: contextPtr?.sessionId ?? sender?.sessionId ?? "",
+        wake: true,
+      };
     }
 
     const id = this.newId();
@@ -593,6 +611,7 @@ export class Router {
       // Whether the broker recorded an answer as owed, so a sender can tell a flag the
       // broker honoured from one it dropped (an older broker does not know --expect-reply).
       owed: opened,
+      ...(wake ? { wake: true } : {}),
       recipient: rec ? { status: rec.status, lastSeen: rec.lastSeen } : undefined,
     });
   }
@@ -1183,6 +1202,48 @@ export class Router {
     // recipient must not be able to extend it by snoozing.
     this.backend.deferNudge(a.msgId, this.now());
     return ok({ surfaced: true });
+  }
+
+  /**
+   * End messages the session has handled: they leave its boxes and stop counting as unread.
+   *
+   * It reuses the consume path, per message and only in the caller's own boxes, so project
+   * mail (shared with everyone working there) is never ended by one member. A message
+   * someone still waits on is kept, with the reason, because ending it would hide an owed
+   * answer: reply or decline settles those.
+   */
+  private done(req: Request): Response {
+    const a = req.args as { alias?: string; msgIds?: unknown };
+    if (!a.alias || !Array.isArray(a.msgIds) || !a.msgIds.every((id) => typeof id === "string")) {
+      return fail("bad_args", "done needs alias + msgIds");
+    }
+    const denied = this.requireOwner(req, a.alias);
+    if (denied) return denied;
+    this.registry.touchByAct(a.alias);
+    const boxes = this.sessionBoxes(a.alias);
+    const waiting = new Map(this.backend.openAwaitings().map((w) => [w.originId, w.replyByS]));
+    const ended: string[] = [];
+    const kept: { id: string; why: string }[] = [];
+    for (const id of a.msgIds as string[]) {
+      const msg = this.backend.get(id);
+      if (!msg) {
+        kept.push({ id, why: "no such message" });
+        continue;
+      }
+      const held = this.backend.deliveriesFor(id).filter((d) => boxes.includes(d.toAlias) && d.state !== "consumed");
+      if (!held.length) {
+        kept.push({ id, why: "not waiting in your mailbox (already ended, or project mail: accept or decline it)" });
+        continue;
+      }
+      if (waiting.has(id) && (msg.kind === "query" || waiting.get(id) !== null)) {
+        kept.push({ id, why: `${msg.fromAlias} waits for an answer: claude-ipc reply ${id}, or decline it` });
+        continue;
+      }
+      for (const d of held) this.backend.markConsumed(id, d.toAlias);
+      ended.push(id);
+    }
+    if (ended.length) for (const box of boxes) this.notify(box);
+    return ok({ ended, kept });
   }
 
   /**

@@ -10,8 +10,8 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { TIER_WORD } from "../src/authority.ts";
 
-/** The binaries that show mail to an agent: the CLI (inbox, show) and the two hooks that inject it. */
-export const FRAME_BINARIES = ["claude-ipc", "ipc-ups", "ipc-session-start"];
+/** The binaries that show mail to an agent: the CLI (inbox, show) and the three hooks that inject it. */
+export const FRAME_BINARIES = ["claude-ipc", "ipc-ups", "ipc-session-start", "ipc-post-tool"];
 
 /** Words only the new frame has: a tier word, and a fixed run of each tier's rule. */
 export const FRAME_MARKERS = [

@@ -156,6 +156,7 @@ export interface SendArgs {
   replyByS?: number | null; // how long before the ask gets chased; null = never, undefined = broker default
   contextPtr?: ContextPtr;
   expectReply?: boolean; // an inform the sender wants answered: the recipient owes a reply, like for a query
+  wake?: boolean; // an inform that should wake an idle recipient although no answer is owed
 }
 
 /** The owner's name. Its token is never kept in the tokens folder. */
@@ -444,6 +445,10 @@ export class Client {
   }
   snooze(alias: string, msgId: string): Promise<any> {
     return this.call("snooze", { alias, msgId }, alias);
+  }
+  /** End messages in this session's own boxes. Each id comes back ended or kept with the reason. */
+  done(alias: string, msgIds: string[]): Promise<{ ended: string[]; kept: { id: string; why: string }[] }> {
+    return this.call("done", { alias, msgIds }, alias);
   }
   cancel(corrId: string, as?: string): Promise<any> {
     return this.call("cancel", { corrId }, as);

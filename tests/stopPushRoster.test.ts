@@ -4,7 +4,7 @@ import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
 import { Client } from "../src/client.ts";
 import { formatRoster } from "../src/hooks/shared.ts";
-import { decidePush, markReplyWindows } from "../src/hooks/stop.ts";
+import { decideBacklog, decidePush, markReplyWindows } from "../src/hooks/stop.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 
 const tmpSock = (): string => `/tmp/cipc-${process.pid}-${Math.random().toString(36).slice(2, 10)}.sock`;
@@ -99,6 +99,42 @@ describe("P2 · Stop-hook turn-end push (V7)", () => {
     expect(d.kind).toBe("block");
     if (d.kind === "block") expect(d.reason).toContain("backend sent you an inform you haven't answered");
     expect(decidePush([q], "me", (id) => id === "i1").kind).toBe("remind");
+  });
+});
+
+describe("inbox hygiene at turn end", () => {
+  const never = (): boolean => false;
+  const ptr = (wake: boolean) => ({ sessionId: "svc:pr-review", transcriptPath: "", cwd: "", wake });
+
+  test("an inform sent with --wake holds the turn once and is never nagged about again", () => {
+    const note = { ...ask("n1", "inform", "pr-review", "PR 41 reviewed"), contextPtr: ptr(true) };
+    const d = decidePush([note], "me", never);
+    expect(d.kind).toBe("block");
+    if (d.kind === "block") {
+      expect(d.reason).toContain("notice meant to wake you");
+      expect(d.reason).toContain("claude-ipc done n1");
+    }
+    expect(decidePush([note], "me", (id) => id === "n1").kind).toBe("none"); // owes nothing, so no reminder either
+    expect(decidePush([{ ...note, contextPtr: ptr(false) }], "me", never).kind).toBe("none");
+  });
+
+  const unread = (n: number, ts: number, from = "pr-review") =>
+    Array.from({ length: n }, (_, i) => ({ ...ask(`u${i}`, "inform", from), ts, toAlias: "me" }));
+  const NOW = 1_000_000;
+
+  test("the backlog line fires past 10 unread or past 3 hours, and names who sent them", () => {
+    expect(decideBacklog(unread(10, NOW - 60), "me", NOW)).toBeNull();
+    const many = decideBacklog([...unread(9, NOW - 60), ...unread(3, NOW - 60, "dp-server")], "me", NOW);
+    expect(many).toContain("12 unread for me");
+    expect(many).toContain("pr-review 9, dp-server 3");
+    const old = decideBacklog(unread(1, NOW - 4 * 3600), "me", NOW);
+    expect(old).toContain("1 unread for me, the oldest 4h old");
+    expect(decideBacklog(unread(1, NOW - 2 * 3600), "me", NOW)).toBeNull();
+  });
+
+  test("project mail is shared, so it is not this session's backlog", () => {
+    const shared = unread(30, NOW - 9 * 3600).map((m) => ({ ...m, toAlias: "proj:/work/app" }));
+    expect(decideBacklog(shared, "me", NOW)).toBeNull();
   });
 });
 

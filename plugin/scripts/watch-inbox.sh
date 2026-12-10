@@ -12,7 +12,8 @@
 # rather than exiting, so a slow hook costs a few ticks instead of the wake surface.
 #
 # Wake discipline: only actionable mail (query / request / response) wakes the
-# agent; an inform waits for the next organic turn's drain. New mail is detected
+# agent; an inform waits for the next organic turn's drain, unless its sender
+# marked it --wake (a notice meant to reach an idle session, with nothing owed). New mail is detected
 # by message-ID diff against a seen set — not a count delta, which can miss an
 # arrival that interleaves with a consume — and a burst coalesces into ONE line,
 # because every printed line is a separate wake. The baseline is taken from the
@@ -97,7 +98,7 @@ orphaned() {
 }
 
 # One snapshot of EVERY watched mailbox (all this session's aliases + the
-# project's) as flat lines: id<TAB>kind<TAB>from<TAB>box<TAB>one-line body head.
+# project's) as flat lines: id<TAB>kind<TAB>from<TAB>box<TAB>one-line body head<TAB>wake (0 or 1).
 # Exits non-zero when the PRIMARY box didn't come back as JSON (broker down, CLI
 # missing), so a dead broker is a skipped tick — never mistaken for an empty
 # inbox. Sibling boxes are best-effort: one unreadable sibling must not deafen
@@ -135,7 +136,8 @@ for box, chunk in chunks:
         continue
     for m in msgs:
         head = " ".join(str(m.get("body") or "").split())[:120]
-        print(str(m.get("id")) + "\t" + str(m.get("kind")) + "\t" + str(m.get("fromAlias")) + "\t" + origin + "\t" + head)
+        wake = "1" if (m.get("contextPtr") or {}).get("wake") else "0"
+        print(str(m.get("id")) + "\t" + str(m.get("kind")) + "\t" + str(m.get("fromAlias")) + "\t" + origin + "\t" + head + "\t" + wake)
 ' "$primary"
 }
 
@@ -209,7 +211,7 @@ for line in sys.stdin:
     parts = line.rstrip("\n").split("\t")
     if len(parts) < 5 or parts[0] not in new_ids:
         continue
-    if parts[1] in ("query", "request", "response"):
+    if parts[1] in ("query", "request", "response") or (len(parts) > 5 and parts[5] == "1"):
         # A broadcast lands the SAME message in every one of our boxes —
         # one message is one item, not one per mailbox it reached.
         if parts[0] in seen_msgs:

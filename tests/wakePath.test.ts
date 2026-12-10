@@ -174,6 +174,18 @@ describe("the wake path wakes an idle session", () => {
     expect(w.out.join("\n")).not.toContain("build is green");
   }, 30_000);
 
+  test("an inform sent with --wake wakes it, though nothing is owed", async () => {
+    await rig.client.register("bob", { sessionId: "s-bob", cwd: "/w" });
+    bindAlias("s-bob", "bob");
+    const w = startWatcher("s-bob");
+    await sleep(TICK * 1500);
+
+    const sent = await rig.client.send({ from: "alice", to: "bob", kind: "inform", body: "PR 41 reviewed", wake: true });
+    expect(sent.owed).toBe(false);
+    const wake = await waitForWake(w, /PR 41 reviewed/);
+    expect(wake).toContain("inform from alice");
+  }, 30_000);
+
   test("a burst of mail costs ONE wake, not one per message", async () => {
     await rig.client.register("bob", { sessionId: "s-bob", cwd: "/w" });
     bindAlias("s-bob", "bob");

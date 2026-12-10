@@ -24,6 +24,7 @@ export type Op =
   | "accept"
   | "decline"
   | "snooze"
+  | "done"
   | "cancel"
   | "await"
   | "list"

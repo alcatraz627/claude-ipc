@@ -68,6 +68,14 @@ describe("session-scope invariant — personal mailbox ops span all of a session
     expect(bodies).toContain("for-sibling"); // sibling mail now wakes the session
   });
 
+  test("done ends mail in the sibling box too, anchored on one alias", () => {
+    const sibling = okOf(call("check", { alias: "lane-primary" }, "lane-primary")) as { messages: { id: string; kind: string; toAlias: string }[] };
+    const note = sibling.messages.find((m) => m.toAlias === "lane-primary")!;
+    const r = okOf(call("done", { alias: "lane-sibling", msgIds: [note.id] }, "lane-sibling"));
+    expect(r.ended).toEqual([note.id]); // the note sat in the OTHER alias's box
+    expect(bodiesOf(okOf(call("check", { alias: "lane-primary" }, "lane-primary")))).not.toContain("for-primary");
+  });
+
   test("count sums both boxes (deduped)", () => {
     const n = okOf(call("count", { alias: "lane-primary" }, "lane-primary")).count as number;
     expect(n).toBe(2);
