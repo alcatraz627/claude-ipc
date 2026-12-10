@@ -12,7 +12,9 @@ describe("CLI", () => {
   let broker: BrokerHandle;
   let sock: string;
   let lines: string[] = [];
+  let errs: string[] = [];
   const origLog = console.log;
+  const origErrOut = console.error;
   let idn = 0;
   let backend: MemoryBackend;
 
@@ -24,12 +26,17 @@ describe("CLI", () => {
     sock = tmpSock();
     broker = startBroker({ router, socketPath: sock });
     lines = [];
+    errs = [];
     console.log = (...a: unknown[]): void => {
       lines.push(a.map(String).join(" "));
+    };
+    console.error = (...a: unknown[]): void => {
+      errs.push(a.map(String).join(" "));
     };
   });
   afterEach(() => {
     console.log = origLog;
+    console.error = origErrOut;
     broker.stop();
   });
 
@@ -64,7 +71,7 @@ describe("CLI", () => {
     } finally {
       delete process.env.CLAUDE_CODE_SESSION_ID;
     }
-    const outText = lines.join("\n");
+    const outText = errs.join("\n"); // the digest is a note, so it is on stderr
     expect(outText).toContain("pred-lane-x holds 1");
     expect(outText).toContain("claude-ipc inbox pred-lane-x"); // the peek command, ready to run
   });
@@ -277,7 +284,7 @@ describe("CLI", () => {
     } finally {
       delete process.env.CLAUDE_CODE_SESSION_ID;
     }
-    expect(lines.join("\n")).toContain("pred-chase-x holds 1 (+1 chase notice");
+    expect(errs.join("\n")).toContain("pred-chase-x holds 1 (+1 chase notice");
   });
 
   // Design D2 — the CLI must forward --triage so the fold reaches the caller (the
@@ -409,12 +416,12 @@ describe("CLI", () => {
     await c.leave("pred-once");
     process.env.CLAUDE_CODE_SESSION_ID = "sid-succ-repeat";
     try {
-      lines = [];
+      errs = [];
       await run(["register", "succ-once-a"], { socketPath: sock });
-      const first = lines.join("\n");
-      lines = [];
+      const first = errs.join("\n");
+      errs = [];
       await run(["register", "succ-once-b"], { socketPath: sock }); // same session, second register
-      const second = lines.join("\n");
+      const second = errs.join("\n");
       expect(first).toContain("pred-once holds 1"); // first shows the digest
       expect(second).not.toContain("pred-once holds"); // second stays quiet
     } finally {
