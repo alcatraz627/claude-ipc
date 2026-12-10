@@ -5,6 +5,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
@@ -190,6 +193,53 @@ describe("CLI verbs: show / owed / feedback", () => {
     const text = errs.join("\n");
     expect(text).toContain("claude-ipc who nosuchalias-zz");
     expect(text).not.toContain("claude-ipc register");
+  });
+
+  test("daemon stop keeps its supervisor note off stdout", async () => {
+    const child = Bun.spawn(["sleep", "30"]);
+    const dir = mkdtempSync(join(tmpdir(), "cv-pid-"));
+    const writable = config as { pidPath: string };
+    const saved = writable.pidPath;
+    writable.pidPath = join(dir, "broker.pid");
+    writeFileSync(writable.pidPath, String(child.pid));
+    try {
+      expect(await run(["daemon", "stop"], { socketPath: sock })).toBe(0);
+      expect(lines).toEqual([`stopped broker (pid ${child.pid})`]);
+      expect(errs.join("\n")).toContain("launchctl bootout");
+    } finally {
+      writable.pidPath = saved;
+      child.kill();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("register's predecessor digest goes to stderr; stdout is the confirmation alone", async () => {
+    // a clock the test can move, so a registered session can age to offline with mail waiting
+    let now = 1000;
+    const backend2 = new MemoryBackend();
+    const registry2 = new Registry(backend2, () => now, { idleS: 300, offlineS: 1800 });
+    const router2 = new Router(backend2, registry2, () => now, () => `msg-p${++idn}`, null, () => {}, {}, false, null, 600, { checkPassword: async () => false });
+    const sock2 = tmpSock();
+    const broker2 = startBroker({ router: router2, socketPath: sock2 });
+    const saved = process.env.CLAUDE_CODE_SESSION_ID;
+    try {
+      const c = new Client(sock2);
+      const old = uniq("cv-old");
+      const sender = uniq("cv-snd");
+      await c.register(old, { sessionId: uniq("sid"), cwd: process.cwd() });
+      await c.register(sender, { sessionId: uniq("sid"), cwd: "/s" });
+      await c.send({ from: sender, to: old, kind: "inform", body: "left behind" });
+      now += 4000; // past the offline window: the old session is dead, its mail still waits
+      process.env.CLAUDE_CODE_SESSION_ID = uniq("sid-new");
+      expect(await run(["register", uniq("cv-new")], { socketPath: sock2 })).toBe(0);
+      expect(lines.length).toBe(1);
+      expect(lines[0]).toContain("registered as");
+      expect(errs.join("\n")).toContain("predecessor mail in this project");
+    } finally {
+      if (saved === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = saved;
+      broker2.stop();
+    }
   });
 
   test("compose asks on stderr, shows what it will send, and sends only on a yes", async () => {

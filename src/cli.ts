@@ -586,9 +586,9 @@ export async function run(
             const shown = preds.slice(0, 5);
             const tail =
               preds.length > shown.length ? [`  … +${preds.length - shown.length} more (claude-ipc orphans --project)`] : [];
-            out(
+            console.error(
               [
-                `predecessor mail in this project — dead sessions still hold unread messages (age is a staleness hint — old mail may have been superseded by a later correction):`,
+                `predecessor mail in this project: dead sessions hold unread messages (old mail may have been superseded):`,
                 ...shown.map((o) => {
                   // Chase notices are broker bookkeeping — a successor triaging a dead
                   // box needs the real-mail count, not noise dressed as obligations.
@@ -1547,9 +1547,8 @@ export async function run(
             // launchd/systemd KeepAlive the broker respawns within seconds, so a bare
             // `daemon stop` looks like it worked and doesn't — say so, and name the
             // command that actually keeps it down.
-            out(
-              "note: if a service manager supervises the broker (launchd KeepAlive / systemd Restart), " +
-                "it will respawn. To keep it down, stop it there — e.g. " +
+            console.error(
+              "note: a service manager (launchd, systemd) restarts the broker; to keep it down: " +
                 "launchctl bootout gui/$(id -u)/com.alcatraz.claude-ipc",
             );
             return 0;
