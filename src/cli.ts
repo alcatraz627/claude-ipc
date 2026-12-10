@@ -11,11 +11,11 @@ import {
   ownerTerminalStamp,
   USER_SENTINEL,
 } from "./authority.ts";
-import { BrokerError, Client } from "./client.ts";
+import { BrokerError, Client, viewerOf } from "./client.ts";
 import { config } from "./config.ts";
 import { cardLines, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
 import { humanAge, type ContextPtr, type OwnerCard } from "./models.ts";
-import { monitorSnapshot } from "./monitor.ts";
+import { monitorSnapshot, runTail } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
 import { verifyOwnerCard, verifyRelayedCard } from "./ownerCard.ts";
 import { findOwnerQuote, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
@@ -1504,15 +1504,15 @@ export async function run(argv: string[], opts: { socketPath?: string } = {}): P
       }
       case "tail": {
         const opts = { operator: flags.operator === true || flags.all === true, asAlias: resolveSelfAlias() };
-        if (flags.once === true || flags.once === "true") {
-          out(await monitorSnapshot(client, opts));
+        // tail only reads: it holds the Viewer, which has no send or consume
+        const view = viewerOf(client);
+        // no terminal (a pipe, a redirect, cron) means one frame and out
+        const live = process.stdin.isTTY && process.stdout.isTTY;
+        if (flags.once === true || flags.once === "true" || !live) {
+          out(await monitorSnapshot(view, opts));
           return 0;
         }
-        for (;;) {
-          process.stdout.write("\x1b[2J\x1b[H");
-          out(await monitorSnapshot(client, opts));
-          await new Promise((r) => setTimeout(r, 1000));
-        }
+        return await runTail(view, opts);
       }
       default:
         out(USAGE);
