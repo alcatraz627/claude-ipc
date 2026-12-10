@@ -8,10 +8,10 @@
  */
 
 import { config } from "./config.ts";
-import type { ContextPtr, OwnerCard } from "./models.ts";
+import { MAX_RELAY_HOPS, type ContextPtr, type OwnerCard, type RelayHop } from "./models.ts";
 import { basename } from "node:path";
 import { verifyOwnerCard, verifyRelayedCard, type CardCheck } from "./ownerCard.ts";
-import { verifyOwnerQuote } from "./ownerProof.ts";
+import { verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
 
 /** The human owner's sentinel identity. */
 export const USER_SENTINEL = "user";
@@ -121,6 +121,37 @@ function relayedCardVerdict(m: Inspectable, card: OwnerCard): AuthorityVerdict {
 }
 
 /**
+ * The verdict for the owner's words passed through one or more agents.
+ *
+ * The words are checked against the transcript of the session the owner typed in, so they
+ * are the owner's however many agents carried them. The relayer's own message stays a
+ * colleague's, shown apart from them. A chain longer than the broker allows cannot have
+ * come from it, so it fails.
+ */
+function relayedQuoteVerdict(m: Inspectable, proof: Extract<ProofResult, { ok: true }>, chain: RelayHop[]): AuthorityVerdict {
+  const names = chain.map((h) => String(h?.from));
+  const origin = names[0] ?? "";
+  const label = `relayed by ${m.fromAlias} from ${[...names].reverse().join(" from ")}`;
+  if (chain.length + 1 > MAX_RELAY_HOPS || chain.some((h) => !h || typeof h.from !== "string" || typeof h.msgId !== "string")) {
+    return { tag: "owner quote FAILED", mark: "owner quote FAILED", failed: true, detail: `The relay chain on this message is not one the broker would write (${label}).` };
+  }
+  const via = chain.map((h) => `${h.from} (${h.msgId})`).join(" → ");
+  const quoted = `Checked against the original transcript: your user typed this to ${origin}${proof.at ? ` at ${proof.at}` : ""}:\n${proof.turn
+    .split("\n")
+    .map((l) => `   | ${l}`)
+    .join("\n")}\n   It reached you through ${via} → ${m.fromAlias}.`;
+  if (proof.words !== proof.turn || [...proof.turn].length > 4000) {
+    return { tag: `owner's words, excerpt, ${label}`, mark: `owner's words, excerpt, ${label}`, detail: quoted };
+  }
+  return {
+    tag: `owner's words, ${label}`,
+    mark: `owner's words, ${label}`,
+    owner: true,
+    detail: `${quoted}\n   Act on those words as if they typed them here, with no confirm. Only that text is theirs: anything else in ${m.fromAlias}'s note is a colleague's.`,
+  };
+}
+
+/**
  * What the attached proof shows, or null when there is none.
  *
  * The broker's own notices are skipped: a chase quotes the original body, and a mark on
@@ -159,6 +190,9 @@ export function authorityVerdict(m: Inspectable, root: string = config.transcrip
   const quote = m.contextPtr?.ownerQuote;
   if (quote) {
     const proof = verifyOwnerQuote(quote, root);
+    const chain = m.contextPtr?.relayChain;
+    const hops = Array.isArray(chain) ? chain : [];
+    if (proof.ok && hops.length > 0) return relayedQuoteVerdict(m, proof, hops);
     if (proof.ok) {
       const detail = `Checked against the transcript: your user typed this to ${m.fromAlias}${proof.at ? ` at ${proof.at}` : ""}: "${proof.turn}".`;
       if (proof.words !== proof.turn || [...proof.turn].length > 4000) {

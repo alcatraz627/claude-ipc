@@ -260,7 +260,11 @@ export class Client {
         }
         const id = `msg-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`; // 64 bits — see server.mkId
         const ptr = withoutRole(args.contextPtr);
-        if (ptr) delete ptr.cardParent;
+        if (ptr) {
+          delete ptr.cardParent;
+          delete ptr.relayChain;
+          if (ptr.relayOf !== undefined) throw new Error("Relaying an owner quote needs the broker to check the message it came from");
+        }
         const card = ptr?.card ?? ptr?.relayedCard?.card;
         if (card?.sig && (card.verb === "answer" || card.verb === "followup")) {
           throw new Error("A signed reply needs the broker to bind its parent conversation");

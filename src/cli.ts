@@ -11,7 +11,7 @@ import { ownerTerminalStamp, TIER_RULE, trustOf, USER_SENTINEL } from "./authori
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
 import { cardLines, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
-import { humanAge, type ContextPtr, type Grant, type RegistryEntry, type OwnerCard } from "./models.ts";
+import { humanAge, MAX_RELAY_HOPS, type ContextPtr, type Grant, type RegistryEntry, type RelayHop, type OwnerCard } from "./models.ts";
 import { mainHelp, verbHelp, verbPage, VERSION } from "./help.ts";
 import { colorEnabled, monitorSnapshot, runTail } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
@@ -42,10 +42,11 @@ export function railIfPeerMail(box: unknown): void {
 }
 
 /** A proof verdict in words for `verify`: the claim, where it was typed, and what it does not settle. */
-function describeProof(msgId: string, from: string, proof: ProofResult): string {
+function describeProof(msgId: string, from: string, proof: ProofResult, chain: RelayHop[] = []): string {
   if (!proof.ok) return `not verified: ${msgId} from ${from}. ${proof.code}: ${proof.detail}`;
   return [
     `verified: your user typed these words. ${msgId} from ${from}`,
+    ...(chain.length ? [`  relayed: ${[...chain.map((h) => `${h.from} (${h.msgId})`), from].join(" → ")}`] : []),
     `  words: "${proof.words}"`,
     `  typed: ${proof.at ?? "at an unrecorded time"} in session ${proof.sessionId}${proof.cwd ? ` (${proof.cwd})` : ""}`,
     `  the whole turn:`,
@@ -278,7 +279,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   register: ["as", "tty", "service", "takeover"],
   release: [],
   verify: ["json"],
-  send: ["to", "to-project", "from", "source", "quote", "card", "for-owner", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "no-reply-expected", "body", "body-file"],
+  send: ["to", "to-project", "from", "source", "quote", "card", "relay", "for-owner", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "no-reply-expected", "body", "body-file"],
   reply: ["from", "corr", "status", "partial", "body", "body-file"],
   inbox: ["alias", "consume", "project"],
   count: ["alias", "project", "cursor", "unseen"],
@@ -668,7 +669,7 @@ export async function run(
         const proof: ProofResult = st.message.bodyHidden
           ? { ok: false, code: "hidden", detail: "you are not a party to this message, so its proof is withheld" }
           : verifyOwnerQuote(st.message.contextPtr?.ownerQuote);
-        out(flags.json === true ? proof : describeProof(msgId, st.message.fromAlias, proof));
+        out(flags.json === true ? proof : describeProof(msgId, st.message.fromAlias, proof, st.message.contextPtr?.relayChain));
         return proof.ok ? 0 : 1;
       }
       case "send": {
@@ -713,9 +714,9 @@ export async function run(
         // Refused before anything else can happen: a sender asking to attach proof must
         // never end up sending the same claim without it.
         let contextPtr: ContextPtr | undefined = ownerTerminalStamp(from);
-        const proofs = [flags.quote, flags.card, flags["for-owner"]].filter((p) => p !== undefined).length;
+        const proofs = [flags.quote, flags.card, flags.relay, flags["for-owner"]].filter((p) => p !== undefined).length;
         if (proofs > 1) {
-          console.error(`--quote, --card and --for-owner are different proofs. Pass one. NOTHING WAS SENT.`);
+          console.error(`--quote, --card, --relay and --for-owner are different proofs. Pass one. NOTHING WAS SENT.`);
           return 2;
         }
         let quoteSession: string | undefined;
@@ -745,6 +746,45 @@ export async function run(
             return 2;
           }
           contextPtr = { sessionId: found.quote.sessionId, transcriptPath: "", cwd: process.cwd(), ownerQuote: found.quote };
+        } else if (flags.relay !== undefined) {
+          if (typeof flags.relay !== "string" || !flags.relay) {
+            console.error(`--relay wants the id of a message you received that carried the owner's quoted words, such as: --relay msg-123`);
+            return 2;
+          }
+          if (from === USER_SENTINEL || source) {
+            console.error(`--relay passes the owner's words on as a session. The owner's own sends and tools do not need it. NOTHING WAS SENT.`);
+            return 2;
+          }
+          let st: { message?: { bodyHidden?: boolean; contextPtr?: ContextPtr | null } };
+          try {
+            st = await client.status(flags.relay, from, false);
+          } catch (e) {
+            if (!(e instanceof BrokerError && e.code === "not_found")) throw e;
+            st = {};
+          }
+          if (!st.message) {
+            console.error(`--relay: no message ${flags.relay}. NOTHING WAS SENT.`);
+            return 2;
+          }
+          if (st.message.bodyHidden) {
+            console.error(`--relay: you are not a party to ${flags.relay}, so you cannot pass its quote on. NOTHING WAS SENT.`);
+            return 2;
+          }
+          const sp = st.message.contextPtr;
+          if (!sp?.ownerQuote) {
+            console.error(`--relay: ${flags.relay} carries no owner quote. NOTHING WAS SENT.`);
+            return 2;
+          }
+          if ((sp.relayChain?.length ?? 0) + 2 > MAX_RELAY_HOPS) {
+            console.error(`--relay: ${flags.relay} has travelled ${sp.relayChain?.length ?? 0} relays already; the owner's words go at most ${MAX_RELAY_HOPS} hops. NOTHING WAS SENT.`);
+            return 2;
+          }
+          const check = verifyOwnerQuote(sp.ownerQuote);
+          if (!check.ok) {
+            console.error(`--relay: that quote does not verify here (${check.code}: ${check.detail}). NOTHING WAS SENT.`);
+            return 2;
+          }
+          contextPtr = { sessionId: process.env.CLAUDE_CODE_SESSION_ID ?? "", transcriptPath: "", cwd: process.cwd(), relayOf: flags.relay };
         } else if (flags.card !== undefined) {
           if (typeof flags.card !== "string" || !flags.card) {
             console.error(`--card wants the id of a message in your mailbox that carries the owner's card, such as: --card msg-123`);

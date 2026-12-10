@@ -43,6 +43,7 @@ export const VERBS: VerbHelp[] = [
       ["--quote \"<words>\"", "attach the owner's exact words from this session's transcript"],
       ["--for-owner", "attach the owner's latest typed turn, whole"],
       ["--card <msg-id>", "forward the owner's signed card from a message in your history"],
+      ["--relay <msg-id>", "pass on the owner's quoted words from a message you received, with the chain they travelled"],
     ],
     examples: [
       `claude-ipc send --to fable-ui "build is green"`,
@@ -53,6 +54,7 @@ export const VERBS: VerbHelp[] = [
       "A body with backticks, quotes or $() goes byte-exact through --body-file.",
       "--quote and --for-owner are refused when the owner did not type those words; nothing is sent.",
       "--card is refused when the card does not verify here; the receiver checks the signature itself.",
+      "--relay is refused when you did not receive that message, it carries no quote, or the words have already gone 4 hops.",
       "An ask is chased at --reply-by; 10m later you are told no answer came.",
       "Track delivery afterwards with: claude-ipc sent <msg-id>",
       "Project mail waits for any session working in that directory tree.",

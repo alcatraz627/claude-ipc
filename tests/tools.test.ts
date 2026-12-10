@@ -43,6 +43,11 @@ describe("ipc_* tools", () => {
     expect(() => alice.ipc_send({ to: "", kind: "inform", body: "x" })).toThrow(/explicit/);
   });
 
+  test("ipc_send relay reaches the broker, which refuses a message with no owner quote", async () => {
+    const plain = (await alice.ipc_send({ to: "bob", kind: "inform", body: "no proof here" })) as { msgId: string };
+    await expect(bob.ipc_send({ to: "alice", kind: "inform", body: "passing on", relay: plain.msgId })).rejects.toThrow("carries no owner quote");
+  });
+
   test("request accept and decline via tools", async () => {
     const r2 = (await alice.ipc_send({ to: "bob", kind: "request", body: "deploy" })) as { msgId: string };
     await bob.ipc_decline({ msgId: r2.msgId, reason: "no" });

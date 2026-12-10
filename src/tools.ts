@@ -29,6 +29,7 @@ export function createTools(client: Client, me: SelfIdentity) {
       body: string;
       conversationId?: string;
       ttlS?: number;
+      relay?: string; // the id of a message you received that carried the owner's quoted words
     }): Promise<unknown> => {
       if (!a.to) throw new Error("ipc_send requires an explicit `to` alias — targets are never inferred");
       return client.send({
@@ -39,7 +40,7 @@ export function createTools(client: Client, me: SelfIdentity) {
         conversationId: a.conversationId,
         ttlS: a.ttlS,
         // carry a pointer back to this session so the recipient can find context
-        contextPtr: { sessionId: me.sessionId, transcriptPath: me.transcriptPath ?? "", cwd: me.cwd },
+        contextPtr: { sessionId: me.sessionId, transcriptPath: me.transcriptPath ?? "", cwd: me.cwd, ...(a.relay ? { relayOf: a.relay } : {}) },
       });
     },
 

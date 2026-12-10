@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { sanitizeAlias } from "../aliasStore.ts";
 import { ttyForPid } from "../badge.ts";
 import { config } from "../config.ts";
-import { deliveryContext, makeMessage, withoutRole, type ContextPtr, type OwnerCard, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
+import { deliveryContext, makeMessage, MAX_RELAY_HOPS, withoutRole, type ContextPtr, type OwnerCard, type RelayHop, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
 import {
   isProjectAddress,
   normalizeProjectPath,
@@ -24,6 +24,7 @@ import { HUB_CONTRACT_VERSION, MAX_FRAME_BYTES, PROTOCOL_VERSION, type Request, 
 import { checkLoginPassword } from "../loginCheck.ts";
 import { owesReply } from "../owed.ts";
 import { sameSignedCard, verifyOwnerCard } from "../ownerCard.ts";
+import type { OwnerQuote } from "../ownerProof.ts";
 import type { StorageBackend } from "../storage/base.ts";
 import type { Registry } from "./registry.ts";
 
@@ -469,6 +470,10 @@ export class Router {
     // so a card cannot be conjured from a message the sender never had access to.
     const badRelay = this.checkRelayedCard(a.from, a.contextPtr);
     if (badRelay) return badRelay;
+    // An owner quote passed on must come from a message this sender received, and the
+    // broker alone writes the quote and the chain that go out with it.
+    const relay = this.resolveQuoteRelay(a.from, a.contextPtr, actor.unverified);
+    if (relay && "denied" in relay) return relay.denied;
 
     // A service's own row is the source of its label, so a receiver can tell a tool from
     // a session without trusting anything the sender wrote about itself.
@@ -477,8 +482,8 @@ export class Router {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
     // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.
-    const { unverifiedIdentity: _forged, cardParent: _parent, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
-    const senderPtr = a.contextPtr ? (given as ContextPtr) : undefined;
+    const { unverifiedIdentity: _forged, cardParent: _parent, relayChain: _chain, relayOf: _relayOf, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
+    const senderPtr = a.contextPtr ? ({ ...given, ...(relay ? { ownerQuote: relay.quote, relayChain: relay.chain } : {}) } as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
       : (senderPtr ?? null);
@@ -1585,6 +1590,38 @@ export class Router {
       return fail("bad_args", `${rc.via} carries no such owner card from the owner. Nothing was sent.`);
     }
     return null;
+  }
+
+  /**
+   * Work out the owner quote and chain a relayed send carries, or refuse it.
+   *
+   * The sender names a message it was sent that carried a verified owner quote. The quote
+   * is copied from that stored message and still points at the session the owner typed in.
+   * The chain is rebuilt from the stored message too, so nothing the sender wrote for
+   * either one is read. Null means the send is not a relay.
+   */
+  private resolveQuoteRelay(from: string, ptr: ContextPtr | undefined, unverified: boolean): { quote: OwnerQuote; chain: RelayHop[] } | { denied: Response } | null {
+    if (!ptr || ptr.relayOf === undefined) return null;
+    const refuse = (why: string): { denied: Response } => ({ denied: fail("bad_args", `${why} Nothing was sent.`) });
+    if (typeof ptr.relayOf !== "string" || !ptr.relayOf) return refuse("a relay needs the id of the message to pass on.");
+    if (ptr.ownerQuote || ptr.card || ptr.relayedCard) return refuse("a relay is its own proof and cannot ride with a quote or a card.");
+    if (unverified) return refuse("a relay needs an authenticated sender.");
+    const source = this.backend.get(ptr.relayOf);
+    if (!source) return refuse(`no message ${ptr.relayOf} to relay.`);
+    const entry = this.registry.list().find((e) => e.alias === from);
+    const mine = new Set(entry?.sessionAliases ?? [from]);
+    const received = mine.has(source.toAlias) || (isProjectAddress(source.toAlias) && Boolean(entry?.cwd) && withinProject(entry!.cwd, projectPath(source.toAlias)));
+    if (!received) return refuse(`you did not receive ${ptr.relayOf}, so you cannot relay its owner quote.`);
+    const quote = source.contextPtr?.ownerQuote;
+    if (!quote || source.contextPtr?.unverifiedIdentity || source.senderAuthenticated === false) {
+      return refuse(`${ptr.relayOf} carries no owner quote to relay.`);
+    }
+    const earlier = Array.isArray(source.contextPtr?.relayChain) ? source.contextPtr!.relayChain! : [];
+    const chain = [...earlier, { from: source.fromAlias, msgId: source.id }];
+    if (chain.length + 1 > MAX_RELAY_HOPS) {
+      return refuse(`${ptr.relayOf} has already been passed on ${earlier.length} time${earlier.length === 1 ? "" : "s"}; the owner's words travel at most ${MAX_RELAY_HOPS} hops.`);
+    }
+    return { quote, chain };
   }
 
   /** A message's full lifecycle: the message, its per-recipient deliveries, and any responses. */

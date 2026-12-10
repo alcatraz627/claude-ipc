@@ -43,6 +43,12 @@ export interface ContextPtr {
   // A signed card an agent forwarded with its own note. The body is the agent's words; the
   // owner's signed text lives only inside the card, so the two never mix.
   relayedCard?: RelayedCard;
+  // The id of a received message whose owner quote the sender wants to pass on. The broker
+  // checks it and swaps in the quote and the chain below; it never stores this field.
+  relayOf?: string;
+  // Set by the broker, never the sender: the messages this owner quote was passed along
+  // through, oldest first. Each entry names the message and who sent it.
+  relayChain?: RelayHop[];
   // Set by the broker, never the sender: this message went through the token grace window,
   // so nothing proved who sent it.
   unverifiedIdentity?: boolean;
@@ -63,6 +69,15 @@ export function deliveryContext(message: Message): ContextPtr | null {
   if (message.fromAlias === "ipc" || message.senderAuthenticated === true) return ptr;
   return { cwd: "", sessionId: "", transcriptPath: "", ...ptr, unverifiedIdentity: true };
 }
+
+/** One earlier leg of a relayed owner quote: a message that carried it, and the session that sent that message. */
+export interface RelayHop {
+  from: string;
+  msgId: string;
+}
+
+/** The most legs an owner's words may travel: the first send counts as leg 1. */
+export const MAX_RELAY_HOPS = 4;
 
 /** A signed owner card forwarded by a peer, plus the id of the message it was copied from. */
 export interface RelayedCard {
