@@ -9,6 +9,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sanitizeAlias } from "../aliasStore.ts";
+import { BOARD_DEFAULT_TTL_S, BOARD_MAX_TEXT, BOARD_MAX_TTL_S, BOARD_READ_CAP, normalizeTopic, oneLine } from "../board.ts";
 import { ttyForPid } from "../badge.ts";
 import { config } from "../config.ts";
 import { deliveryContext, makeMessage, MAX_RELAY_HOPS, withoutRole, type ContextPtr, type OwnerCard, type RelayHop, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
@@ -151,6 +152,14 @@ export class Router {
           return this.revoke(req);
         case "grants":
           return ok({ grants: this.registry.grants() });
+        case "board_post":
+          return this.boardPost(req);
+        case "board_read":
+          return this.boardRead(req);
+        case "board_topics":
+          return ok({ topics: this.backend.boardTopics(this.now()) });
+        case "board_drop":
+          return this.boardDrop(req);
         case "unlock":
           return fail("bad_op", "unlock checks a password and is answered only over the broker socket");
         default:
@@ -399,6 +408,105 @@ export class Router {
     const removed = this.registry.revoke(a.alias, "coordinator", a.project ? normalizeProjectPath(a.project) : undefined);
     if (!removed) return fail("not_found", `${a.alias} holds no coordinator grant${a.project ? ` for ${a.project}` : ""}`);
     return ok({ revoked: removed });
+  }
+
+  /**
+   * Who may act on the board as `from`: a registered session that proved its token.
+   *
+   * A post speaks to every other session, so the grace window that lets an unproven sender
+   * through for mail does not apply. Returns the author's session id, or the refusal.
+   */
+  private boardActor(req: Request, from: unknown, verb: string): { sessionId: string } | { denied: Response } {
+    if (typeof from !== "string" || !from) return { denied: fail("bad_args", `board ${verb} needs from`) };
+    if (Router.RESERVED.has(from) || from === "user") return { denied: fail("bad_args", `"${from}" cannot use the board: it is for sessions`) };
+    const entry = this.registry.get(from);
+    if (!entry) return { denied: fail("not_registered", `${from} must register before using the board: claude-ipc register ${from}`) };
+    const actor = this.checkActor(req, from, verb);
+    if ("denied" in actor) return actor;
+    if (actor.unverified) return { denied: fail("unauthorized", `${from} has no identity token on record, so nothing was ${verb}. claude-ipc register ${from}`) };
+    this.registry.touchByAct(from);
+    return { sessionId: entry.sessionId };
+  }
+
+  /**
+   * Put a post on the board. Any topic text is accepted and normalized, so a typo makes a
+   * new topic and the reply says whether it existed. A status replaces this session's last
+   * one on the topic; a lesson stands beside the others. The text is one line.
+   */
+  private boardPost(req: Request): Response {
+    const a = req.args as { from?: string; topic?: unknown; kind?: unknown; text?: unknown; ttlS?: unknown; ownerQuote?: OwnerQuote };
+    const who = this.boardActor(req, a.from, "posted");
+    if ("denied" in who) return who.denied;
+    const topic = normalizeTopic(a.topic);
+    if (!topic) return fail("bad_args", "a post needs a topic with letters or digits in it. Nothing was posted.");
+    const kind = a.kind === undefined ? "status" : a.kind;
+    if (kind !== "status" && kind !== "lesson") return fail("bad_args", `kind is status or lesson, got ${String(kind)}. Nothing was posted.`);
+    const text = typeof a.text === "string" ? oneLine(a.text) : "";
+    if (!text) return fail("bad_args", "a post needs text. Nothing was posted.");
+    if (text.length > BOARD_MAX_TEXT) return fail("bad_args", `a post is at most ${BOARD_MAX_TEXT} characters, this one is ${text.length}. Nothing was posted.`);
+    const ttlS = a.ttlS === undefined || a.ttlS === null ? BOARD_DEFAULT_TTL_S[kind] : a.ttlS;
+    if (typeof ttlS !== "number" || !Number.isFinite(ttlS) || ttlS <= 0 || ttlS > BOARD_MAX_TTL_S) {
+      return fail("bad_args", `ttl is more than 0 and at most ${BOARD_MAX_TTL_S / 86400}d. Nothing was posted.`);
+    }
+    let ownerQuote: OwnerQuote | undefined;
+    if (a.ownerQuote !== undefined) {
+      const q = a.ownerQuote;
+      const author = this.registry.get(a.from!)!;
+      // The same binding a send's quote gets: the words belong to the session holding this token.
+      if (!req.token || this.registry.tokenForSession(author.sessionId) !== req.token || q.sessionId !== author.sessionId) {
+        return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
+      }
+      if (typeof q.words !== "string" || !q.words || q.words.length > BOARD_MAX_TEXT || typeof q.entryUuid !== "string") {
+        return fail("bad_args", "the owner quote is malformed. Nothing was posted.");
+      }
+      ownerQuote = { words: q.words, sessionId: q.sessionId, entryUuid: q.entryUuid };
+    }
+    const ts = this.now();
+    const id = `post-${this.newId().replace(/^msg-/, "")}`;
+    const { replaced, topicExisted } = this.backend.boardPut({
+      id, topic, kind, text, fromAlias: a.from!, sessionId: who.sessionId, ts, expiresAt: ts + ttlS,
+      ...(ownerQuote ? { ownerQuote } : {}),
+    });
+    return ok({ id, topic, kind, topicExisted, replaced, expiresAt: ts + ttlS, ttlS });
+  }
+
+  /**
+   * Live posts, newest first. A pure peek: it changes nothing and does not count as a sign
+   * of life. Naming an alias leaves out that SESSION's own posts (every name it holds);
+   * `all` puts them back, marked `mine`. An unknown topic fails, an empty one answers empty.
+   */
+  private boardRead(req: Request): Response {
+    const a = req.args as { alias?: string; topic?: unknown; all?: boolean };
+    let session: string | null = null;
+    if (a.alias) {
+      const denied = this.requireOwner(req, a.alias);
+      if (denied) return denied;
+      session = this.registry.get(a.alias)?.sessionId ?? null;
+    }
+    let topic: string | undefined;
+    if (a.topic !== undefined) {
+      const t = normalizeTopic(a.topic);
+      if (!t) return fail("bad_args", "the topic needs letters or digits in it");
+      if (!this.backend.boardTopicKnown(t)) return fail("not_found", `nothing has been posted to "${t}". Topics in use: claude-ipc board topics`);
+      topic = t;
+    }
+    const live = this.backend.boardRead(this.now(), topic);
+    const shown = session && a.all !== true ? live.filter((p) => p.sessionId !== session) : live;
+    const posts = shown.slice(0, BOARD_READ_CAP).map((p) => (session && p.sessionId === session ? { ...p, mine: true } : p));
+    return ok({ posts, total: shown.length, ...(topic ? { topic } : {}) });
+  }
+
+  /** Take one of this session's own posts off the board. Another session's post is not yours to drop. */
+  private boardDrop(req: Request): Response {
+    const a = req.args as { from?: string; id?: unknown };
+    const who = this.boardActor(req, a.from, "dropped");
+    if ("denied" in who) return who.denied;
+    if (typeof a.id !== "string" || !a.id) return fail("bad_args", "board drop needs a post id");
+    const post = this.backend.boardGet(a.id, this.now());
+    if (!post) return fail("not_found", `no live post ${a.id}. claude-ipc board read --all shows yours`);
+    if (post.sessionId !== who.sessionId) return fail("unauthorized", `${a.id} is another session's post; board drop removes your own only`);
+    this.backend.boardDrop(a.id);
+    return ok({ dropped: a.id });
   }
 
   /** The broker's mark on a reply that went through on grace, or null when the token proved the sender. */

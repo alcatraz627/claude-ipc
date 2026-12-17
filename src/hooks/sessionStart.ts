@@ -13,7 +13,7 @@ import { ttyForPid } from "../badge.ts";
 import { BrokerError, Client } from "../client.ts";
 import { config } from "../config.ts";
 import { humanAge } from "../models.ts";
-import { aliasFor, bootDigest, deliverContext, emitContext, markOrphanShown, readHookInput } from "./shared.ts";
+import { aliasFor, boardNote, bootDigest, deliverContext, emitContext, markOrphanShown, readHookInput } from "./shared.ts";
 
 /** Transient/headless sessions shouldn't join the roster — sub-agents and
  *  `claude -p` runs (typically from a temp cwd) would pile up as dead peers. */
@@ -146,7 +146,15 @@ export async function main(): Promise<void> {
     // broker down — orphan surfacing is best-effort
   }
 
-  const parts = [digest, refusal, backlog?.text ?? null, orphanNote].filter((p): p is string => p !== null);
+  // What other sessions posted on the board since this one last heard. Advice, never mail.
+  let boardText: string | null = null;
+  try {
+    if (!refusal) boardText = await boardNote(client, alias, input.session_id);
+  } catch {
+    // broker down: the board is best-effort
+  }
+
+  const parts = [digest, refusal, backlog?.text ?? null, orphanNote, boardText].filter((p): p is string => p !== null);
   if (parts.length) await emitContext("SessionStart", parts.join("\n\n"), backlog);
 }
 

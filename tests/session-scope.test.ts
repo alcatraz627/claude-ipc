@@ -115,6 +115,17 @@ describe("session-scope invariant — personal mailbox ops span all of a session
     expect(viaSibling).toEqual(viaPrimary);
   });
 
+  // The board is not a mailbox, but "my own post" is still per SESSION: both names are one author.
+  test("board: a post under either name is the session's own, so read leaves it out and a status replaces", () => {
+    okOf(call("board_post", { from: "lane-primary", topic: "pace", text: "one" }, "lane-primary"));
+    okOf(call("board_post", { from: "lane-sibling", topic: "pace", text: "two" }, "lane-sibling"));
+    for (const anchor of ["lane-primary", "lane-sibling"]) {
+      expect(okOf(call("board_read", { alias: anchor }, anchor)).posts).toEqual([]);
+    }
+    const others = okOf(call("board_read", { alias: "sender" }, "sender")).posts as { text: string }[];
+    expect(others.map((p) => p.text)).toEqual(["two"]);
+  });
+
   // Isolation still holds: a different session sees none of this session's mail.
   test("a different session's boxes are NOT swept in", () => {
     reg("outsider", "sid-outsider");

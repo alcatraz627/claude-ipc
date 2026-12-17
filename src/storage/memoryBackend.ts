@@ -6,7 +6,7 @@
  * proven by two backends long before the honker variant exists.
  */
 
-import type { Awaiting, Delivery, Grant, Message, OwnerSession, RegistryEntry } from "../models.ts";
+import type { Awaiting, BoardPost, Delivery, Grant, Message, OwnerSession, RegistryEntry } from "../models.ts";
 import { isPendingDelivery as isPending, type StorageBackend } from "./base.ts";
 
 const delKey = (msgId: string, alias: string): string => `${msgId}\0${alias}`;
@@ -280,6 +280,58 @@ export class MemoryBackend implements StorageBackend {
 
   loadRegistry(): RegistryEntry[] {
     return this.registry.map((e) => ({ ...e, caps: [...e.caps] }));
+  }
+
+  private boardPosts: BoardPost[] = []; // oldest first, so a tie in `ts` reads newest-last
+  private boardTopicSet = new Set<string>();
+
+  boardPut(post: BoardPost): { replaced: string | null; topicExisted: boolean } {
+    const topicExisted = this.boardTopicSet.has(post.topic);
+    let replaced: string | null = null;
+    if (post.kind === "status") {
+      const at = this.boardPosts.findIndex((p) => p.kind === "status" && p.sessionId === post.sessionId && p.topic === post.topic);
+      if (at >= 0) replaced = this.boardPosts.splice(at, 1)[0]!.id;
+    }
+    this.boardPosts.push({ ...post });
+    this.boardTopicSet.add(post.topic);
+    return { replaced, topicExisted };
+  }
+
+  boardRead(now: number, topic?: string): BoardPost[] {
+    return this.boardPosts
+      .filter((p) => p.expiresAt > now && (topic === undefined || p.topic === topic))
+      .reverse()
+      .sort((a, b) => b.ts - a.ts)
+      .map((p) => ({ ...p }));
+  }
+
+  boardGet(id: string, now: number): BoardPost | null {
+    const p = this.boardPosts.find((x) => x.id === id && x.expiresAt > now);
+    return p ? { ...p } : null;
+  }
+
+  boardDrop(id: string): boolean {
+    const at = this.boardPosts.findIndex((p) => p.id === id);
+    if (at < 0) return false;
+    this.boardPosts.splice(at, 1);
+    return true;
+  }
+
+  boardTopics(now: number): { topic: string; live: number; lastTs: number | null }[] {
+    return [...this.boardTopicSet].sort().map((topic) => {
+      const live = this.boardPosts.filter((p) => p.topic === topic && p.expiresAt > now);
+      return { topic, live: live.length, lastTs: live.reduce<number | null>((m, p) => (m === null || p.ts > m ? p.ts : m), null) };
+    });
+  }
+
+  boardTopicKnown(topic: string): boolean {
+    return this.boardTopicSet.has(topic);
+  }
+
+  boardPurge(now: number): number {
+    const before = this.boardPosts.length;
+    this.boardPosts = this.boardPosts.filter((p) => p.expiresAt > now);
+    return before - this.boardPosts.length;
   }
 
   history(q: { peer?: string; since?: number; conversationId?: string }): Message[] {

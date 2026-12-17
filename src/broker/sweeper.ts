@@ -83,6 +83,7 @@ export function tickSweeper(
   // purge, so a settled-and-aged row is deleted in the same tick. Message-age only.
   if (tombstoneS !== undefined) backend.tombstoneStale(now() - tombstoneS);
   if (retentionS !== undefined) backend.purge(now() - retentionS);
+  backend.boardPurge(now()); // posts past their own expiry; readers already skip them
   const expired = backend.awaitingPastTtl(now());
   for (const a of expired) {
     backend.closeAwaiting(a.originId, "parked");

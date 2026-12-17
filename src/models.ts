@@ -241,6 +241,27 @@ export interface OwnerSession {
   expiresAt: number | null;
 }
 
+export type BoardKind = "status" | "lesson";
+
+/**
+ * One short note on the shared board, readable by any session and owed to nobody.
+ *
+ * Written by a peer, so its text is untrusted. `sessionId` is the author's session, which
+ * is what "my own post" means when a session holds several names.
+ */
+export interface BoardPost {
+  id: string;
+  topic: string;
+  kind: BoardKind;
+  text: string;
+  fromAlias: string;
+  sessionId: string;
+  ts: number;
+  expiresAt: number;
+  /** The owner's words the author attached, re-checked against the transcript by the reader. */
+  ownerQuote?: OwnerQuote;
+}
+
 /** A compact human duration for a span of seconds: "45s", "12m", "3h", "2d". */
 export function humanDuration(seconds: number): string {
   const s = Math.max(0, seconds);

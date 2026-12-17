@@ -8,7 +8,7 @@
 
 import { Client } from "../client.ts";
 import { config } from "../config.ts";
-import { aliasFor, bootDigest, deliverContext, emitContext, markOrphanShown, orphanAlreadyShown, readHookInput } from "./shared.ts";
+import { aliasFor, boardNote, bootDigest, deliverContext, emitContext, markOrphanShown, orphanAlreadyShown, readHookInput } from "./shared.ts";
 
 /**
  * The full boot briefing, delivered here when SessionStart never ran.
@@ -64,6 +64,12 @@ export async function main(): Promise<void> {
       if (note) parts.push(note);
     } catch {
       // advisory only — a down broker or unwritable marker never costs the turn
+    }
+    try {
+      const board = await boardNote(client, self, input.session_id);
+      if (board) parts.push(board);
+    } catch {
+      // advisory only: the board never costs the turn
     }
     if (parts.length) await emitContext("UserPromptSubmit", parts.join("\n\n"), ctx);
   } catch (e) {

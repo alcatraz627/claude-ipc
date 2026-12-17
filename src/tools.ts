@@ -73,6 +73,13 @@ export function createTools(client: Client, me: SelfIdentity) {
 
     ipc_status: (a: { msgId: string }): Promise<unknown> => client.status(a.msgId, me.alias),
 
+    // The shared board: the same posts the CLI reads and writes, always as this session.
+    ipc_board_post: (a: { topic: string; text: string; kind?: "status" | "lesson"; ttlS?: number }): Promise<unknown> =>
+      client.boardPost({ from: me.alias, topic: a.topic, text: a.text, kind: a.kind, ttlS: a.ttlS }),
+
+    ipc_board_read: (a: { topic?: string; all?: boolean } = {}): Promise<unknown> =>
+      client.boardRead({ alias: me.alias, topic: a.topic, all: a.all }),
+
     // The compose flow: returns live peers for the HUMAN to pick from. The agent
     // must surface these in the host's input UI (pick_one + form) and let the user
     // choose the target + write notes — it must NOT choose the target itself.

@@ -4,7 +4,7 @@
  * mutable state lives in the delivery and awaiting records.
  */
 
-import type { Awaiting, Delivery, Grant, Message, OwnerSession, RegistryEntry } from "../models.ts";
+import type { Awaiting, BoardPost, Delivery, Grant, Message, OwnerSession, RegistryEntry } from "../models.ts";
 
 export interface StorageBackend {
   // messages — immutable facts
@@ -84,6 +84,25 @@ export interface StorageBackend {
   // The owner sessions opened with the login password, by token hash, so frontdesk's survives a restart.
   saveOwnerSessions(sessions: OwnerSession[]): void;
   loadOwnerSessions(): OwnerSession[];
+
+  // The shared board. Posts are not mail: nobody is addressed, nothing is consumed by reading.
+
+  /**
+   * Add a post. A status replaces the same session's earlier status on the same topic, in
+   * one step, and says which post it replaced. Also says whether the topic was posted to
+   * before, since a topic stays known after its posts are gone.
+   */
+  boardPut(post: BoardPost): { replaced: string | null; topicExisted: boolean };
+  /** Posts that have not expired at `now`, newest first. Read-only. */
+  boardRead(now: number, topic?: string): BoardPost[];
+  /** One unexpired post, or null. */
+  boardGet(id: string, now: number): BoardPost | null;
+  boardDrop(id: string): boolean;
+  /** Every topic ever posted to, with how many of its posts are still live. */
+  boardTopics(now: number): { topic: string; live: number; lastTs: number | null }[];
+  boardTopicKnown(topic: string): boolean;
+  /** Delete posts that expired at or before `now`. Returns how many went. */
+  boardPurge(now: number): number;
 
   // audit
   history(q: { peer?: string; since?: number; conversationId?: string }): Message[];

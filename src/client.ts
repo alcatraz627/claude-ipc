@@ -10,7 +10,8 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { clearAliasEverywhere, clearAliasForSession } from "./aliasStore.ts";
 import { config } from "./config.ts";
-import { deliveryContext, makeMessage, sessionToken, withoutRole, type Message, type ContextPtr } from "./models.ts";
+import { deliveryContext, makeMessage, sessionToken, withoutRole, type BoardKind, type Message, type ContextPtr } from "./models.ts";
+import type { OwnerQuote } from "./ownerProof.ts";
 import { isProjectAddress, projectPath, withinProject } from "./projectAddress.ts";
 import { fitsDelivery, encodeFrame, FrameDecoder, PROTOCOL_VERSION, type Op, type Request, type Response } from "./protocol.ts";
 import { SqliteBackend } from "./storage/sqliteBackend.ts";
@@ -462,6 +463,19 @@ export class Client {
   }
   asksAll(): Promise<any> {
     return this.call("asks", {});
+  }
+  // The shared board. Reads are peeks; posting and dropping act as `from`.
+  boardPost(args: { from: string; topic: string; kind?: BoardKind; text: string; ttlS?: number; ownerQuote?: OwnerQuote }): Promise<any> {
+    return this.call("board_post", { ...args }, args.from);
+  }
+  boardRead(args: { alias?: string; topic?: string; all?: boolean } = {}): Promise<any> {
+    return this.call("board_read", { ...args }, args.alias);
+  }
+  boardTopics(): Promise<any> {
+    return this.call("board_topics", {});
+  }
+  boardDrop(from: string, id: string): Promise<any> {
+    return this.call("board_drop", { from, id }, from);
   }
   // Grants change only with an owner session's token (see unlockOwner).
   grant(alias: string, project: string): Promise<any> {

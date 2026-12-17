@@ -16,6 +16,7 @@ _claude_ipc() {
     'done:mark mail handled; it leaves the inbox'
     'cancel:abandon an ask you sent'
     'supersede:mark a later message as replacing an earlier one'
+    'board:posts by topic, readable by every session'
     'show:one message, headers, body and replies'
     'sent:where a message you sent stands, per recipient'
     'status:a message’s delivery and reply lifecycle'
@@ -73,6 +74,7 @@ _claude_ipc() {
     revoke) _arguments '--project[one project; omit for all]:value:' '--help[print the command page]' ;;
     grants) _arguments '--json[machine-readable]' '--help[print the command page]' ;;
     peers) _arguments '--by-session[one row per session, aliases inline]' '--help[print the command page]' ;;
+    board) _arguments '1:action:(post read topics drop)' '--topic[the subject; any text, written lowercase with hyphens]:value:' '--kind[status says what is true now, a lesson stays]:value:(status lesson)' '--ttl[seconds, or 90s, 5m, 1h, 2d; at most 30d]:value:' '--quote[attach the owner’s exact words from this session’s transcript]:value:' '--all[include your own posts]' '--json[the posts as JSON]' '--from[act as this alias; default is this session’s alias]:value:' '--help[print the command page]' ;;
     projects) _arguments '--help[print the command page]' ;;
     orphans) _arguments '--project[only sessions that worked in this directory tree]:value:' '--triage[fold superseded and stale arcs; counts open and folded]' '--help[print the command page]' ;;
     digest) _arguments '--project[default is this directory]:value:' '--json[compact one line]' '--help[print the command page]' ;;

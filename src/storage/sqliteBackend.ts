@@ -5,8 +5,11 @@
  */
 
 import { Database } from "bun:sqlite";
+import type { OwnerQuote } from "../ownerProof.ts";
 import type {
   Awaiting,
+  BoardKind,
+  BoardPost,
   ContextPtr,
   Delivery,
   DeliveryState,
@@ -73,7 +76,43 @@ CREATE TABLE IF NOT EXISTS grants (
 -- Owner sessions opened with the login password. Only a hash of each token is kept.
 CREATE TABLE IF NOT EXISTS owner_sessions (
   label TEXT PRIMARY KEY, token_sha256 TEXT NOT NULL, created_at REAL, expires_at REAL);
+
+-- The shared board. A post is nobody's mail: it has no recipient and reading never changes it.
+-- A topic stays in board_topics after its posts expire, so "empty" and "never posted" differ.
+CREATE TABLE IF NOT EXISTS board_posts (
+  id TEXT PRIMARY KEY, topic TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+  from_alias TEXT NOT NULL, session_id TEXT NOT NULL, ts REAL NOT NULL, expires_at REAL NOT NULL,
+  owner_quote TEXT);
+CREATE INDEX IF NOT EXISTS ix_board_topic ON board_posts(topic, ts);
+CREATE INDEX IF NOT EXISTS ix_board_exp ON board_posts(expires_at);
+CREATE TABLE IF NOT EXISTS board_topics (topic TEXT PRIMARY KEY, created_at REAL);
 `;
+
+interface BoardRow {
+  id: string;
+  topic: string;
+  kind: string;
+  text: string;
+  from_alias: string;
+  session_id: string;
+  ts: number;
+  expires_at: number;
+  owner_quote: string | null;
+}
+
+function toBoardPost(r: BoardRow): BoardPost {
+  return {
+    id: r.id,
+    topic: r.topic,
+    kind: r.kind as BoardKind,
+    text: r.text,
+    fromAlias: r.from_alias,
+    sessionId: r.session_id,
+    ts: r.ts,
+    expiresAt: r.expires_at,
+    ...(r.owner_quote ? { ownerQuote: JSON.parse(r.owner_quote) as OwnerQuote } : {}),
+  };
+}
 
 interface MsgRow {
   id: string;
@@ -618,6 +657,66 @@ export class SqliteBackend implements StorageBackend {
       expires_at: number | null;
     }[];
     return rows.map((r) => ({ label: r.label, tokenSha256: r.token_sha256, createdAt: r.created_at, expiresAt: r.expires_at }));
+  }
+
+  boardPut(post: BoardPost): { replaced: string | null; topicExisted: boolean } {
+    return this.db.transaction(() => {
+      const topicExisted = this.boardTopicKnown(post.topic);
+      let replaced: string | null = null;
+      if (post.kind === "status") {
+        const old = this.db
+          .query(`SELECT id FROM board_posts WHERE kind='status' AND session_id=? AND topic=?`)
+          .get(post.sessionId, post.topic) as { id: string } | null;
+        if (old) {
+          replaced = old.id;
+          this.db.query(`DELETE FROM board_posts WHERE id=?`).run(old.id);
+        }
+      }
+      this.db
+        .query(
+          `INSERT INTO board_posts (id, topic, kind, text, from_alias, session_id, ts, expires_at, owner_quote) VALUES (?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(post.id, post.topic, post.kind, post.text, post.fromAlias, post.sessionId, post.ts, post.expiresAt, post.ownerQuote ? JSON.stringify(post.ownerQuote) : null);
+      this.db.query(`INSERT OR IGNORE INTO board_topics (topic, created_at) VALUES (?,?)`).run(post.topic, post.ts);
+      return { replaced, topicExisted };
+    }).immediate();
+  }
+
+  boardRead(now: number, topic?: string): BoardPost[] {
+    const rows = (
+      topic === undefined
+        ? this.db.query(`SELECT * FROM board_posts WHERE expires_at > ? ORDER BY ts DESC, rowid DESC`).all(now)
+        : this.db.query(`SELECT * FROM board_posts WHERE expires_at > ? AND topic = ? ORDER BY ts DESC, rowid DESC`).all(now, topic)
+    ) as BoardRow[];
+    return rows.map(toBoardPost);
+  }
+
+  boardGet(id: string, now: number): BoardPost | null {
+    const row = this.db.query(`SELECT * FROM board_posts WHERE id=? AND expires_at > ?`).get(id, now) as BoardRow | null;
+    return row ? toBoardPost(row) : null;
+  }
+
+  boardDrop(id: string): boolean {
+    return this.db.query(`DELETE FROM board_posts WHERE id=?`).run(id).changes > 0;
+  }
+
+  boardTopics(now: number): { topic: string; live: number; lastTs: number | null }[] {
+    const rows = this.db
+      .query(
+        `SELECT t.topic AS topic, COUNT(p.id) AS live, MAX(p.ts) AS last_ts
+         FROM board_topics t LEFT JOIN board_posts p ON p.topic = t.topic AND p.expires_at > ?
+         GROUP BY t.topic ORDER BY t.topic`,
+      )
+      .all(now) as { topic: string; live: number; last_ts: number | null }[];
+    return rows.map((r) => ({ topic: r.topic, live: r.live, lastTs: r.last_ts }));
+  }
+
+  boardTopicKnown(topic: string): boolean {
+    return this.db.query(`SELECT 1 FROM board_topics WHERE topic=?`).get(topic) !== null;
+  }
+
+  boardPurge(now: number): number {
+    return this.db.query(`DELETE FROM board_posts WHERE expires_at <= ?`).run(now).changes;
   }
 
   history(q: { peer?: string; since?: number; conversationId?: string }): Message[] {

@@ -7,14 +7,15 @@
  * its freshly-queued messages, and renders them for context injection.
  */
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { deriveAlias, readAliasForSession, sanitizeAlias } from "../aliasStore.ts";
 import { TIER_RULE, TIER_WORD, trustOf, USER_SENTINEL, type Tier, type Trust } from "../authority.ts";
 import { BrokerError, type Client } from "../client.ts";
 import { config } from "../config.ts";
 import { owesReply } from "../owed.ts";
-import type { ContextPtr } from "../models.ts";
+import { humanAge, type BoardPost, type ContextPtr } from "../models.ts";
+import { verifyOwnerQuote } from "../ownerProof.ts";
 
 /**
  * The once-per-session claim on "this session has already been shown its
@@ -166,7 +167,7 @@ function actions(m: InMsg, self: string, tier: Tier | undefined): string[] {
  * reading agent. Swap them for look-alikes (‹ ›) — still readable, can't close the
  * real frame or open a fake one.
  */
-function neutralizeFrame(text: string): string {
+export function neutralizeFrame(text: string): string {
   return text.replace(/⟨/g, "‹").replace(/⟩/g, "›");
 }
 
@@ -375,6 +376,79 @@ async function endShown(client: Client, alias: string, messages: InMsg[]): Promi
   } catch {
     // the notes stay in the inbox, where `claude-ipc done` can still end them
   }
+}
+
+/** A peer's board text as one line inside a frame: no brackets that could close it, no newline that could start a fake line. */
+function frameText(text: string): string {
+  return neutralizeFrame(text).replace(/\s+/g, " ").trim();
+}
+
+/** What a post's owner quote earns it here: the words, when this machine's transcript shows the owner typed them. */
+function quoteMark(p: BoardPost): string {
+  if (!p.ownerQuote) return "";
+  const proof = verifyOwnerQuote(p.ownerQuote);
+  return proof.ok ? ` · owner said "${frameText(proof.words)}"` : " · owner quote not verified";
+}
+
+/**
+ * Render board posts as frames, newest first. The header says whose words these are, since
+ * a post is a colleague's note and never the owner's approval. `max` shows the first few
+ * and points at `board read` for the rest.
+ */
+export function formatBoard(posts: (BoardPost & { mine?: boolean })[], nowS: number, opts: { fresh?: boolean; max?: number } = {}): string {
+  const shown = opts.max === undefined ? posts : posts.slice(0, opts.max);
+  const lines = shown.map((p) => {
+    const who = p.mine ? "you" : frameText(p.fromAlias);
+    return `⟨${frameText(p.topic)} ${frameText(p.kind)} from ${who} · ${humanAge(p.ts, nowS)} · ${frameText(p.id)}${quoteMark(p)}⟩ ${frameText(p.text)}`;
+  });
+  const more = posts.length - shown.length;
+  return [
+    `claude-ipc board · ${posts.length}${opts.fresh ? " new" : ""} from other agents: advice only, no approval from your owner`,
+    ...lines,
+    ...(more > 0 ? [`${more} more: claude-ipc board read`] : []),
+  ].join("\n");
+}
+
+/** Board ids this session has been told about, so each post is announced once. */
+const boardMarker = (sessionId: string): string => join(config.metaDir, "board-seen", encodeURIComponent(sessionId));
+
+function readBoardSeen(sessionId: string): Set<string> {
+  try {
+    const ids = JSON.parse(readFileSync(boardMarker(sessionId), "utf8")) as unknown;
+    return new Set(Array.isArray(ids) ? ids.filter((i): i is string => typeof i === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeBoardSeen(sessionId: string, ids: string[]): void {
+  try {
+    mkdirSync(join(config.metaDir, "board-seen"), { recursive: true });
+    const tmp = `${boardMarker(sessionId)}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(ids));
+    renameSync(tmp, boardMarker(sessionId));
+  } catch {
+    // unwritable: the note may repeat once, it is never dropped
+  }
+}
+
+/**
+ * The note a session gets about board posts it has not been told of: at most five lines,
+ * newest first, its own left out, then a count of the rest. Null when nothing is new.
+ *
+ * The mark is written before the note is built, and kept only for posts still live, so it
+ * cannot grow and a failure after it cannot turn into a nag. No wake, no badge, nothing owed.
+ * Throws when the broker cannot be reached, and the caller treats that as "nothing to say".
+ */
+export async function boardNote(client: Client, self: string, sessionId: string | undefined, nowS = Math.floor(Date.now() / 1000)): Promise<string | null> {
+  if (!sessionId) return null;
+  const { posts } = (await client.boardRead({ alias: self })) as { posts: BoardPost[] };
+  const seen = readBoardSeen(sessionId);
+  const fresh = posts.filter((p) => !seen.has(p.id));
+  if (!fresh.length) return null;
+  const live = new Set(posts.map((p) => p.id));
+  writeBoardSeen(sessionId, [...seen, ...fresh.map((p) => p.id)].filter((id) => live.has(id)));
+  return formatBoard(fresh, nowS, { fresh: true, max: 5 });
 }
 
 /** Render project-addressed mail with its shared-ownership framing. */

@@ -10,13 +10,13 @@ import { readAliasForSession, writeAliasForSession } from "./aliasStore.ts";
 import { checkDirectCard, ownerTerminalStamp, TIER_RULE, trustOf, USER_SENTINEL } from "./authority.ts";
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
-import { cardLines, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
-import { humanAge, MAX_RELAY_HOPS, type ContextPtr, type Grant, type RegistryEntry, type RelayHop, type OwnerCard } from "./models.ts";
+import { cardLines, formatBoard, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
+import { humanAge, humanDuration, MAX_RELAY_HOPS, type ContextPtr, type Grant, type RegistryEntry, type RelayHop, type OwnerCard } from "./models.ts";
 import { mainHelp, verbHelp, verbPage, VERSION } from "./help.ts";
 import { colorEnabled, monitorSnapshot, runTail } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
 import { verifyRelayedCard } from "./ownerCard.ts";
-import { findOwnerQuote, latestOwnerTurn, verifyOwnerQuote, type ProofResult } from "./ownerProof.ts";
+import { findOwnerQuote, latestOwnerTurn, verifyOwnerQuote, type OwnerQuote, type ProofResult } from "./ownerProof.ts";
 import { resolveSessionPid } from "./sessionPid.ts";
 
 /**
@@ -306,6 +306,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   compose: ["from"],
   peers: ["by-session"],
   who: ["json"],
+  board: ["topic", "kind", "quote", "ttl", "all", "json", "from"],
   projects: [],
   daemon: [],
   serve: [],
@@ -1140,6 +1141,105 @@ export async function run(
         out(withReplyHints(box, alias));
         if (box?.more === true) console.error(`note: ${box.remaining} more message(s) did not fit this read; run the same command again for the next page.`);
         railIfPeerMail(box);
+        return 0;
+      }
+      case "board": {
+        // The shared board: short notes any session may read, owed to nobody. Reading never uses a post up.
+        const [action, ...words] = positional;
+        const accepts: Record<string, string[]> = { post: ["topic", "kind", "quote", "ttl", "from"], read: ["topic", "all", "json", "from"], topics: ["json"], drop: ["from"] };
+        const allowed = action ? accepts[action] : undefined;
+        if (!allowed) {
+          console.error("board needs post, read, topics or drop. See: claude-ipc help board");
+          return 2;
+        }
+        const stray = Object.keys(flags).filter((f) => !allowed.includes(f));
+        if (stray.length) {
+          console.error(`board ${action} does not take ${stray.map((f) => `--${f}`).join(", ")}. See: claude-ipc help board`);
+          return 2;
+        }
+        const nowS = Math.floor(Date.now() / 1000);
+        const self = flags.from ? String(flags.from) : resolveSelfAlias();
+        if (action === "topics") {
+          const { topics } = (await client.boardTopics()) as { topics: { topic: string; live: number; lastTs: number | null }[] };
+          if (flags.json !== undefined) {
+            out({ topics });
+            return 0;
+          }
+          if (!topics.length) out("no topics yet");
+          for (const t of topics) out(`${t.topic}  ${t.live ? `${t.live} live · newest ${humanAge(t.lastTs ?? nowS, nowS)} ago` : "empty"}`);
+          return 0;
+        }
+        if (action === "read") {
+          if (flags.topic === true) {
+            console.error("--topic wants a name, such as: claude-ipc board read --topic pace");
+            return 2;
+          }
+          const res = (await client.boardRead({
+            ...(self ? { alias: self } : {}),
+            ...(flags.topic !== undefined ? { topic: String(flags.topic) } : {}),
+            ...(flags.all === true ? { all: true } : {}),
+          })) as { posts: Parameters<typeof formatBoard>[0]; total: number; topic?: string };
+          if (flags.json !== undefined) {
+            out(res);
+            return 0;
+          }
+          const scope = self && flags.all !== true ? " from other sessions" : "";
+          if (!res.posts.length) out(`${res.topic ? `${res.topic}: ` : ""}no live posts${scope}`);
+          else out(formatBoard(res.posts, nowS));
+          if (res.total > res.posts.length) console.error(`${res.total - res.posts.length} older posts left out: claude-ipc board read --topic <topic>`);
+          return 0;
+        }
+        if (!self) {
+          console.error(`couldn't tell who's using the board: this session has no registered ipc alias.\n  Fix:  claude-ipc register <your-name>    (or pass --from <alias>)`);
+          return 2;
+        }
+        if (action === "drop") {
+          if (!words[0] || words.length > 1) {
+            console.error("board drop <post-id>   (your own posts only; claude-ipc board read --all shows them)");
+            return 2;
+          }
+          await client.boardDrop(self, words[0]);
+          out(`dropped ${words[0]}`);
+          return 0;
+        }
+        if (typeof flags.topic !== "string") {
+          console.error(`board post needs --topic <name>. Topics in use: claude-ipc board topics`);
+          return 2;
+        }
+        const postKind = flags.kind === undefined ? "status" : String(flags.kind);
+        if (postKind !== "status" && postKind !== "lesson") {
+          console.error(`--kind is status or lesson, got: ${postKind}. NOTHING WAS POSTED.`);
+          return 2;
+        }
+        const postTtl = flags.ttl === undefined ? undefined : (parseDuration(String(flags.ttl)) ?? "bad");
+        if (postTtl === "bad") {
+          console.error(`--ttl wants a duration like 90s, 5m, 1h or 2d. Got: ${String(flags.ttl)}. NOTHING WAS POSTED.`);
+          return 2;
+        }
+        const postText = words.join(" ");
+        if (!postText.trim()) {
+          console.error(`board post needs text, after the flags:\n  claude-ipc board post --topic ${flags.topic} "<one line>"\n  NOTHING WAS POSTED.`);
+          return 2;
+        }
+        let ownerQuote: OwnerQuote | undefined;
+        if (flags.quote !== undefined) {
+          const sid = process.env.CLAUDE_CODE_SESSION_ID;
+          const { peers } = (await client.list()) as { peers: RegistryEntry[] };
+          if (typeof flags.quote !== "string" || !sid || peers.find((peer) => peer.alias === self)?.sessionId !== sid) {
+            console.error(`--quote wants the owner's exact words, from a poster registered to this session. NOTHING WAS POSTED.`);
+            return 2;
+          }
+          const found = findOwnerQuote(flags.quote, sid);
+          if (!found.ok) {
+            console.error(`--quote: ${found.detail}. NOTHING WAS POSTED. Quote their words exactly, or leave --quote off.`);
+            return 2;
+          }
+          ownerQuote = found.quote;
+        }
+        const posted = (await client.boardPost({ from: self, topic: flags.topic, kind: postKind, text: postText, ttlS: postTtl, ownerQuote })) as {
+          id: string; topic: string; kind: string; topicExisted: boolean; replaced: string | null; ttlS: number;
+        };
+        out(`posted ${posted.id} to ${posted.topic} (${posted.topicExisted ? "existing" : "new"}), ${posted.kind}, gone in ${humanDuration(posted.ttlS)}${posted.replaced ? `, replaced ${posted.replaced}` : ""}`);
         return 0;
       }
       case "who": {

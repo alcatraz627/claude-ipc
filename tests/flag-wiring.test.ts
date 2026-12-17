@@ -285,6 +285,36 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     }
   });
 
+  test("board post and read carry --topic, --kind, --ttl, --quote, --all and --from to the broker", async () => {
+    const proj = join(config.transcriptRoot, "-fw-board");
+    mkdirSync(proj, { recursive: true });
+    writeFileSync(
+      join(proj, "sid-me.jsonl"),
+      JSON.stringify({ type: "user", uuid: "fw-b1", origin: { kind: "human" }, message: { content: "keep the posts short and plain" } }) + "\n",
+    );
+    mkdirSync(config.tokensDir, { recursive: true });
+    writeFileSync(join(config.tokensDir, "me"), readFileSync(join(scratch, "tokens", "me")), { mode: 0o600 });
+    const prev = process.env.CLAUDE_CODE_SESSION_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = "sid-me";
+    try {
+      expect(await cli(["board", "post", "--topic", "owner", "--kind", "lesson", "--ttl", "1h", "--quote", "keep the posts short and plain", "--from", "me", "short posts"])).toBe(0);
+      expect(captured("board_post")[0]).toMatchObject({
+        from: "me", topic: "owner", kind: "lesson", ttlS: 3600, text: "short posts",
+        ownerQuote: { words: "keep the posts short and plain", sessionId: "sid-me", entryUuid: "fw-b1" },
+      });
+      seen = [];
+      expect(await cli(["board", "post", "--topic", "owner", "--quote", "words nobody typed here", "--from", "me", "x"])).toBe(2);
+      expect(captured("board_post").length).toBe(0); // refused before the broker
+      await cli(["board", "read", "--topic", "owner", "--all", "--from", "me"]);
+      expect(captured("board_read")[0]).toMatchObject({ alias: "me", topic: "owner", all: true });
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = prev;
+      rmSync(proj, { recursive: true, force: true });
+      rmSync(join(config.tokensDir, "me"), { force: true });
+    }
+  });
+
   test("send --card puts the forwarded card in the request, and refuses before the broker for a message with none", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ipc-fw-keys-"));
     const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });

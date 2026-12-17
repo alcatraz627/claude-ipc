@@ -55,6 +55,10 @@ export type Op =
   | "grant"
   | "revoke"
   | "grants"
+  | "board_post"
+  | "board_read"
+  | "board_topics"
+  | "board_drop"
   | "unlock";
 
 export interface Request {
