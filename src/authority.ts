@@ -7,6 +7,7 @@
  * do not act on it, say so. The frame states the tier, and only the renderer can write it.
  */
 
+import { selfSessionId } from "./aliasStore.ts";
 import { config } from "./config.ts";
 import { MAX_RELAY_HOPS, type ContextPtr, type OwnerCard, type RelayHop } from "./models.ts";
 import { basename } from "node:path";
@@ -282,6 +283,6 @@ export function trustOf(m: Inspectable, root: string = config.transcriptRoot): T
  */
 export function ownerTerminalStamp(from: string, cwd: string = process.cwd()): ContextPtr | undefined {
   if (from !== USER_SENTINEL) return undefined;
-  if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.CLAUDE_CODE_SESSION_ID) return undefined;
+  if (!process.stdin.isTTY || !process.stdout.isTTY || selfSessionId()) return undefined;
   return { sessionId: "svc:user", transcriptPath: "", cwd, ownerTerminal: true };
 }

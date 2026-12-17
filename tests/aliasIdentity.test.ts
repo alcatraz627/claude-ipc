@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deriveAlias, readAliasForSession, writeAliasForSession } from "../src/aliasStore.ts";
+import { deriveAlias, readAliasForSession, selfSessionId, writeAliasForSession } from "../src/aliasStore.ts";
 import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
@@ -185,5 +185,15 @@ describe("P1 · CLI register rebinds the current session (V4)", () => {
     delete process.env.CLAUDE_CODE_SESSION_ID;
     expect(await run(["register", "renamed"], { socketPath: sock })).toBe(2);
     expect(errs.join("\n")).toContain("CLAUDE_CODE_SESSION_ID");
+  });
+});
+
+// A Codex shell carries its own thread id and the launching Claude session's id. The thread is the caller,
+// so a Codex session never registers, sends or reads mail as its parent.
+describe("who is calling", () => {
+  test("a Codex thread speaks as itself, not as the Claude session that launched it", () => {
+    expect(selfSessionId({ CODEX_THREAD_ID: "thread-1", CLAUDE_CODE_SESSION_ID: "parent-1" })).toBe("thread-1");
+    expect(selfSessionId({ CLAUDE_CODE_SESSION_ID: "parent-1" })).toBe("parent-1");
+    expect(selfSessionId({ CODEX_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "" })).toBeUndefined();
   });
 });

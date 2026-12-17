@@ -8,7 +8,7 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { readAliasForSession } from "../aliasStore.ts";
+import { readAliasForSession, selfSessionId } from "../aliasStore.ts";
 import { BrokerError, type Client } from "../client.ts";
 import { config } from "../config.ts";
 import type { RegistryEntry } from "../models.ts";
@@ -52,7 +52,7 @@ export interface ActingCandidate {
 
 export function sessionIdentity(): Identity | null {
   // Mirrors cli.ts resolveSelfAlias (import would cycle): explicit override, then side-file.
-  const alias = process.env.CLAUDE_IPC_ALIAS || readAliasForSession(process.env.CLAUDE_CODE_SESSION_ID);
+  const alias = process.env.CLAUDE_IPC_ALIAS || readAliasForSession(selfSessionId());
   return alias ? { alias, mode: "session" } : null;
 }
 

@@ -13,6 +13,18 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { basename, join } from "node:path";
 import { config } from "./config.ts";
 
+/**
+ * Which agent session is making this call.
+ *
+ * Codex runs its shell with its own thread id in CODEX_THREAD_ID, and also inherits the
+ * CLAUDE_CODE_SESSION_ID of the Claude session that launched it. Reading the inherited one
+ * would make a Codex session speak, register and read mail as its parent, so the Codex
+ * thread id wins whenever it is set. Every place that asks "who am I" goes through this.
+ */
+export function selfSessionId(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.CODEX_THREAD_ID || env.CLAUDE_CODE_SESSION_ID || undefined;
+}
+
 /** A session-id keyed file; the id is a UUID, so it is always a safe file name. */
 const aliasFile = (sessionId: string): string => join(config.aliasDir, encodeURIComponent(sessionId));
 

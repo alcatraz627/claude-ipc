@@ -6,7 +6,7 @@
 
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { readAliasForSession, writeAliasForSession } from "./aliasStore.ts";
+import { readAliasForSession, writeAliasForSession, selfSessionId } from "./aliasStore.ts";
 import { checkDirectCard, ownerTerminalStamp, TIER_RULE, trustOf, USER_SENTINEL } from "./authority.ts";
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
@@ -30,7 +30,7 @@ import { resolveSessionPid } from "./sessionPid.ts";
 export function railIfPeerMail(box: unknown): void {
   const msgs = (box as { messages?: { id?: string; kind?: string; fromAlias?: string; toAlias?: string; body?: string; conversationId?: string | null; contextPtr?: ContextPtr | null }[] })?.messages ?? [];
   for (const m of msgs) {
-    const trust = trustOf({ kind: m.kind, toAlias: m.toAlias, readerSessionId: process.env.CLAUDE_CODE_SESSION_ID, conversationId: m.conversationId, fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
+    const trust = trustOf({ kind: m.kind, toAlias: m.toAlias, readerSessionId: selfSessionId(), conversationId: m.conversationId, fromAlias: m.fromAlias ?? "", body: m.body ?? "", contextPtr: m.contextPtr, self: m.toAlias });
     // A plain colleague's mail is the default and says nothing here; the rest name their tier.
     if (trust && (trust.tier !== "colleague" || trust.coordinator || trust.detail || m.contextPtr?.sessionId?.startsWith("seat:"))) {
       const rule = TIER_RULE[trust.coordinator ? "coordinator" : trust.tier];
@@ -69,7 +69,7 @@ function verifyCardMessage(m: { kind?: string; toAlias?: string; fromAlias: stri
     return c.ok ? { ...c, relayed: true, id: relayed.card.id, text: relayed.card.text ?? "" } : { ...c, relayed: true };
   }
   const card = m.contextPtr?.card as OwnerCard;
-  const c = checkDirectCard({ ...m, body: m.body ?? "", self, readerSessionId: process.env.CLAUDE_CODE_SESSION_ID }, card);
+  const c = checkDirectCard({ ...m, body: m.body ?? "", self, readerSessionId: selfSessionId() }, card);
   return c.ok ? { ok: true, relayed: false, keyId: c.keyId, scope: c.scope, forReader: true, id: card.id, text: card.text ?? "" } : { ...c, relayed: false };
 }
 
@@ -90,12 +90,12 @@ function describeCard(msgId: string, from: string, v: CardVerdict): string {
  *  writes (keyed by CLAUDE_CODE_SESSION_ID). Undefined if never registered.
  *  Lets `send`/`reply` infer --from so a session never has to name itself. */
 function resolveSelfAlias(): string | undefined {
-  return process.env.CLAUDE_IPC_ALIAS || readAliasForSession(process.env.CLAUDE_CODE_SESSION_ID);
+  return process.env.CLAUDE_IPC_ALIAS || readAliasForSession(selfSessionId());
 }
 
 /** Is this process running in an agent's shell? Claude Code sets one of these in every shell it starts. */
 export function inAgentShell(): boolean {
-  return Boolean(process.env.CLAUDE_CODE_SESSION_ID || process.env.CLAUDECODE);
+  return Boolean(selfSessionId() || process.env.CLAUDECODE);
 }
 
 /**
@@ -567,7 +567,7 @@ export async function run(
         // pruneOffline exempts it, and its mailbox is DELIBERATELY standalone (its
         // consumer is the service process itself, never the session hooks).
         const service = flags.service === true;
-        const sid = service ? `svc:${alias}` : process.env.CLAUDE_CODE_SESSION_ID;
+        const sid = service ? `svc:${alias}` : selfSessionId();
         if (!sid) {
           console.error(
             "register must run inside a Claude Code session (CLAUDE_CODE_SESSION_ID is unset).\n" +
@@ -757,7 +757,7 @@ export async function run(
         let quoteSession: string | undefined;
         if (flags["for-owner"] === true || flags.quote !== undefined) {
           const { peers } = await client.list() as { peers: RegistryEntry[] };
-          quoteSession = process.env.CLAUDE_CODE_SESSION_ID;
+          quoteSession = selfSessionId();
           if (!quoteSession || peers.find((peer) => peer.alias === from)?.sessionId !== quoteSession) {
             console.error("A transcript quote requires a sender registered to the invoking session. NOTHING WAS SENT.");
             return 2;
@@ -819,7 +819,7 @@ export async function run(
             console.error(`--relay: that quote does not verify here (${check.code}: ${check.detail}). NOTHING WAS SENT.`);
             return 2;
           }
-          contextPtr = { sessionId: process.env.CLAUDE_CODE_SESSION_ID ?? "", transcriptPath: "", cwd: process.cwd(), relayOf: flags.relay };
+          contextPtr = { sessionId: selfSessionId() ?? "", transcriptPath: "", cwd: process.cwd(), relayOf: flags.relay };
         } else if (flags.card !== undefined) {
           if (typeof flags.card !== "string" || !flags.card) {
             console.error(`--card wants the id of a message in your mailbox that carries the owner's card, such as: --card msg-123`);
@@ -855,7 +855,7 @@ export async function run(
             console.error(`--card: that card does not verify here (${check.code}: ${check.detail}). NOTHING WAS SENT.`);
             return 2;
           }
-          contextPtr = { sessionId: process.env.CLAUDE_CODE_SESSION_ID ?? "", transcriptPath: "", cwd: process.cwd(), relayedCard: { card, via: flags.card } };
+          contextPtr = { sessionId: selfSessionId() ?? "", transcriptPath: "", cwd: process.cwd(), relayedCard: { card, via: flags.card } };
         } else if (from === USER_SENTINEL && !contextPtr) {
           console.error(
             `note: sending as "${USER_SENTINEL}" with no terminal, so the receiver sees no proof it came from the owner.\n` +
@@ -1223,7 +1223,7 @@ export async function run(
         }
         let ownerQuote: OwnerQuote | undefined;
         if (flags.quote !== undefined) {
-          const sid = process.env.CLAUDE_CODE_SESSION_ID;
+          const sid = selfSessionId();
           const { peers } = (await client.list()) as { peers: RegistryEntry[] };
           if (typeof flags.quote !== "string" || !sid || peers.find((peer) => peer.alias === self)?.sessionId !== sid) {
             console.error(`--quote wants the owner's exact words, from a poster registered to this session. NOTHING WAS POSTED.`);
@@ -1583,7 +1583,7 @@ export async function run(
         if (m.conversationId) out(`conversation ${m.conversationId}`);
         out("");
         out(m.bodyHidden ? "hidden · --operator" : m.body || "(empty body)");
-        const trust = trustOf({ ...m, self: m.toAlias, readerSessionId: process.env.CLAUDE_CODE_SESSION_ID });
+        const trust = trustOf({ ...m, self: m.toAlias, readerSessionId: selfSessionId() });
         if (trust) {
           out("");
           out(`${trust.tag}. ${trust.detail ?? TIER_RULE[trust.coordinator ? "coordinator" : trust.tier]}`);
