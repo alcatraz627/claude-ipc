@@ -42,6 +42,9 @@ the entry points, not in `config.ts`:
   a set value means an agent's shell and not the owner at a terminal.
 - `src/cli.ts` `inAgentShell()` reads `CLAUDE_CODE_SESSION_ID` and `CLAUDECODE`, so
   an agent's shell cannot act as the owner's `user` name.
+- `src/aliasStore.ts` `senderLabel()` reads `IPC_RUNTIME`, `IPC_MODEL`, `CODEX_THREAD_ID`,
+  `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_HOME` and `HOME` to say which program
+  and model this send comes from, beside `selfSessionId()`, which reads the same markers.
 - `src/tui/identity.ts` `sessionIdentity()` — the dashboard's entry-point copy
   of the `resolveSelfAlias()` read (importing it from `cli.ts` would cycle:
   cli → tui app → identity).

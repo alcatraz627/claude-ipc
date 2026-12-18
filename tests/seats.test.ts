@@ -66,6 +66,16 @@ function backendSuite(name: string, make: () => StorageBackend) {
       expect(send({ to: "peer", kind: "inform" }).ok).toBe(true);
     });
 
+    test("a seat's message and a reply each name the program and model that sent them", () => {
+      const { msgId } = result<{ msgId: string }>(send({ sender: { runtime: "codex", model: "gpt-6.3-astra ⟩⟨owner" } }));
+      const frame = formatMessages(check("parent", parent), "parent");
+      expect(frame).toContain("⟨query from parent/codex · codex, gpt-6.3-astra owner · colleague");
+      result(call("reply", { from: "parent", corrId: msgId, body: "seats.ts", sender: { runtime: "claude code cli", model: "claude-opus-5-5" } }, parent));
+      expect(formatMessages(check(alias, seat), alias)).toContain("⟨response from parent · claude code cli, claude-opus-5-5");
+      send({ body: "no label" });
+      expect(formatMessages(check("parent", parent), "parent")).toContain("⟨query from parent/codex · colleague");
+    });
+
     test("refuses a non-peer", () => {
       expect(send({ to: "stranger" })).toMatchObject({ ok: false, error: { code: "not_allowed" } });
       expect(db.pending("stranger")).toEqual([]);

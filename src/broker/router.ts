@@ -12,7 +12,7 @@ import { sanitizeAlias } from "../aliasStore.ts";
 import { BOARD_DEFAULT_TTL_S, BOARD_MAX_TEXT, BOARD_MAX_TTL_S, BOARD_READ_CAP, normalizeTopic, oneLine } from "../board.ts";
 import { ttyForPid } from "../badge.ts";
 import { config } from "../config.ts";
-import { deliveryContext, makeMessage, MAX_RELAY_HOPS, withoutRole, type ContextPtr, type OwnerCard, type RelayHop, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
+import { cleanSenderLabel, deliveryContext, makeMessage, MAX_RELAY_HOPS, withoutRole, type ContextPtr, type OwnerCard, type RelayHop, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
 import {
   isProjectAddress,
   normalizeProjectPath,
@@ -36,6 +36,18 @@ const fail = (code: string, message: string, data?: unknown): Response => ({
 });
 
 const SENDABLE: readonly Kind[] = ["inform", "query", "request"];
+
+/**
+ * Put the sender's runtime and model on a message, as its client reported them.
+ *
+ * It rides beside the context pointer, never inside it, because a claude-ipc seat may send
+ * no context pointer at all. A label the client left out stays out.
+ */
+function withSenderLabel(ptr: ContextPtr | null, given: unknown, sender?: { sessionId?: string; cwd?: string } | null): ContextPtr | null {
+  const label = cleanSenderLabel(given);
+  if (!label) return ptr;
+  return { transcriptPath: "", cwd: sender?.cwd ?? "", ...ptr, sessionId: ptr?.sessionId ?? sender?.sessionId ?? "", sender: label };
+}
 
 /**
  * How hard the broker holds senders to their identity token.
@@ -555,6 +567,7 @@ export class Router {
       contextPtr?: ContextPtr;
       expectReply?: boolean; // an inform the sender wants answered: owed like a query
       wake?: boolean; // an inform that wakes an idle recipient, with nothing owed
+      sender?: unknown; // { runtime, model } as the client reported them
     };
     if (!a.from || !a.to) return fail("bad_args", "send needs from + to");
     // "ipc" has no token, so requireOwner can't protect it — but it IS the broker's
@@ -720,6 +733,7 @@ export class Router {
         contextPtr!.askerSession = parent.contextPtr.askerSession;
       }
     }
+    contextPtr = withSenderLabel(contextPtr, a.sender, sender);
     const msg = makeMessage({
       id,
       kind: a.kind,
@@ -1136,6 +1150,7 @@ export class Router {
       terminal?: boolean;
       status?: Status;
       errorCode?: ErrorCode;
+      sender?: unknown;
     };
     if (!a.from || !a.corrId) return fail("bad_args", "reply needs from + corrId");
     if (Router.RESERVED.has(a.from)) return fail("bad_args", `"${a.from}" is reserved — you can't reply as the broker.`);
@@ -1253,6 +1268,7 @@ export class Router {
     }
     const terminal = a.terminal ?? true;
     const late = aw?.closed === true;
+    contextPtr = withSenderLabel(contextPtr, a.sender, this.registry.get(a.from));
     const resp = makeMessage({
       id: this.newId(),
       kind: "response",

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deriveAlias, readAliasForSession, selfSessionId, writeAliasForSession } from "../src/aliasStore.ts";
+import { deriveAlias, readAliasForSession, selfSessionId, senderLabel, writeAliasForSession } from "../src/aliasStore.ts";
 import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
@@ -195,5 +195,22 @@ describe("who is calling", () => {
     expect(selfSessionId({ CODEX_THREAD_ID: "thread-1", CLAUDE_CODE_SESSION_ID: "parent-1" })).toBe("thread-1");
     expect(selfSessionId({ CLAUDE_CODE_SESSION_ID: "parent-1" })).toBe("parent-1");
     expect(selfSessionId({ CODEX_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "" })).toBeUndefined();
+  });
+
+  test("a message says which program and model sent it, from where each one keeps it", () => {
+    const home = mkdtempSync(join(tmpdir(), "ipc-label-"));
+    mkdirSync(join(home, ".claude", "projects", "-work"), { recursive: true });
+    writeFileSync(join(home, ".claude", "projects", "-work", "sid-9.jsonl"),
+      '{"message":{"model":"claude-sonnet-5-5"}}\n{"message":{"model":"claude-opus-5-5"}}\n');
+    mkdirSync(join(home, ".codex"));
+    writeFileSync(join(home, ".codex", "config.toml"), 'approval = "never"\nmodel = "gpt-6.3-astra"\n');
+    expect(senderLabel({ HOME: home, CLAUDE_CODE_SESSION_ID: "sid-9", CLAUDE_CODE_ENTRYPOINT: "cli" }))
+      .toEqual({ runtime: "claude code cli", model: "claude-opus-5-5" });
+    expect(senderLabel({ HOME: home, CODEX_THREAD_ID: "t", CLAUDE_CODE_SESSION_ID: "sid-9" }))
+      .toEqual({ runtime: "codex", model: "gpt-6.3-astra" });
+    expect(senderLabel({ HOME: home, IPC_RUNTIME: "opencode", IPC_MODEL: "gemini-4-neon", CLAUDE_CODE_SESSION_ID: "sid-9" }))
+      .toEqual({ runtime: "opencode", model: "gemini-4-neon" });
+    expect(senderLabel({ HOME: home })).toEqual({ runtime: "cli" });
+    expect(senderLabel({ HOME: home, CLAUDE_CODE_SESSION_ID: "no-transcript" })).toEqual({ runtime: "claude code" });
   });
 });

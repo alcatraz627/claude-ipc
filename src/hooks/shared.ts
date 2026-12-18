@@ -14,7 +14,7 @@ import { TIER_RULE, TIER_WORD, trustOf, USER_SENTINEL, type Tier, type Trust } f
 import { BrokerError, type Client } from "../client.ts";
 import { config } from "../config.ts";
 import { owesReply } from "../owed.ts";
-import { humanAge, type BoardPost, type ContextPtr } from "../models.ts";
+import { cleanSenderLabel, humanAge, type BoardPost, type ContextPtr } from "../models.ts";
 import { verifyOwnerQuote } from "../ownerProof.ts";
 
 /**
@@ -114,7 +114,10 @@ function frameMarks(m: InMsg, self: string, cwd?: string, sessionId?: string): {
   const isService = m.contextPtr?.sessionId?.startsWith("svc:") && m.fromAlias !== USER_SENTINEL;
   // A tag can carry a session or folder name, so it is neutralized like any other text in the frame.
   const unverifiedNotice = m.fromAlias === "ipc" && m.contextPtr?.unverifiedIdentity;
-  const marks = [...(unverifiedNotice ? ["unverified actor"] : []), ...(isService ? ["service"] : []), ...(trust ? [neutralizeFrame(trust.tag)] : [])].map((w) => ` · ${w}`).join("");
+  // Which program and model sent it, as the sender's client said: shown so a reader knows who it is talking to.
+  const who = cleanSenderLabel(m.contextPtr?.sender);
+  const via = who ? [who.model ? `${who.runtime}, ${who.model}` : who.runtime] : [];
+  const marks = [...via, ...(unverifiedNotice ? ["unverified actor"] : []), ...(isService ? ["service"] : []), ...(trust ? [neutralizeFrame(trust.tag)] : [])].map((w) => ` · ${w}`).join("");
   return { marks, detail: trust?.detail ? neutralizeFrame(trust.detail) : null, trust };
 }
 

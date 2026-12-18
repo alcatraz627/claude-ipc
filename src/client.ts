@@ -8,7 +8,7 @@
 
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clearAliasEverywhere, clearAliasForSession, selfSessionId } from "./aliasStore.ts";
+import { clearAliasEverywhere, clearAliasForSession, selfSessionId, senderLabel } from "./aliasStore.ts";
 import { config } from "./config.ts";
 import { deliveryContext, makeMessage, sessionToken, withoutRole, type BoardKind, type Message, type ContextPtr } from "./models.ts";
 import type { OwnerQuote } from "./ownerProof.ts";
@@ -385,7 +385,7 @@ export class Client {
     return this.call("leave", { alias }, alias);
   }
   send(args: SendArgs): Promise<any> {
-    return this.call("send", { ...args }, args.from);
+    return this.call("send", { ...(config.senderLabel ? { sender: senderLabel() } : {}), ...args }, args.from);
   }
   private async checkMail(args: { alias?: string; project?: string; consume: boolean }, asAlias?: string): Promise<any> {
     let page = await this.call("check", args, asAlias);
@@ -500,7 +500,7 @@ export class Client {
     status?: "ok" | "error";
     errorCode?: string;
   }): Promise<any> {
-    return this.call("reply", { ...args }, args.from);
+    return this.call("reply", { ...(config.senderLabel ? { sender: senderLabel() } : {}), ...args }, args.from);
   }
   accept(alias: string, msgId: string): Promise<any> {
     return this.call("accept", { alias, msgId }, alias);

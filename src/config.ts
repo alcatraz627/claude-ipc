@@ -77,6 +77,10 @@ export const config = {
   // for sub-agents / `claude -p` runs that shouldn't appear as addressable peers).
   noRegister: process.env.CLAUDE_IPC_NO_REGISTER === "1",
 
+  // Each send and reply names the program and model it came from (claude code, codex, opencode,
+  // cli), shown in the receiver's frame. "0" leaves it off; the test suite does, to stay hermetic.
+  senderLabel: process.env.CLAUDE_IPC_SENDER_LABEL !== "0",
+
   // How long since a peer's last heartbeat before it reads idle, then offline.
   // Env-tunable so a test (or a fast-moving deployment) can shrink the windows;
   // the offline threshold is also what marks a recipient "dark" for ghost escalation.

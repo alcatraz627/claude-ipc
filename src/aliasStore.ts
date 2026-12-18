@@ -25,6 +25,51 @@ export function selfSessionId(env: NodeJS.ProcessEnv = process.env): string | un
   return env.CODEX_THREAD_ID || env.CLAUDE_CODE_SESSION_ID || undefined;
 }
 
+/**
+ * What this message comes from: the program (claude code, codex, opencode, a plain cli) and its model.
+ *
+ * Printed in every receiver's frame beside the sender's name. IPC_RUNTIME and IPC_MODEL let a
+ * wrapper (lm, a seat, a script) say what it is; otherwise the session's own markers decide.
+ * The model is read where the runtime keeps it; when it cannot be found it is left out, never guessed.
+ */
+export function senderLabel(env: NodeJS.ProcessEnv = process.env): { runtime: string; model?: string } {
+  const model = env.IPC_MODEL || undefined;
+  const label = (runtime: string, found?: string) => ({ runtime, ...((model ?? found) ? { model: model ?? found } : {}) });
+  if (env.IPC_RUNTIME) return label(env.IPC_RUNTIME);
+  if (env.CODEX_THREAD_ID) return label("codex", model ? undefined : codexModel(env));
+  if (env.CLAUDE_CODE_SESSION_ID) {
+    const entry = env.CLAUDE_CODE_ENTRYPOINT ? ` ${env.CLAUDE_CODE_ENTRYPOINT}` : "";
+    return label("claude code" + entry, model ? undefined : claudeModel(env.CLAUDE_CODE_SESSION_ID, env));
+  }
+  return label("cli");
+}
+
+/** The model of the last answer in this Claude Code session's transcript. */
+function claudeModel(sessionId: string, env: NodeJS.ProcessEnv): string | undefined {
+  const projects = join(env.HOME ?? "", ".claude", "projects");
+  let dirs: string[] = [];
+  try { dirs = readdirSync(projects); } catch { return undefined; }
+  for (const d of dirs) {
+    const file = join(projects, d, `${sessionId}.jsonl`);
+    let text: string;
+    try { text = readFileSync(file, "utf8"); } catch { continue; }
+    const tail = text.slice(-400_000);
+    const all = [...tail.matchAll(/"model":"(claude-[\w.-]+)"/g)];
+    return all.at(-1)?.[1];
+  }
+  return undefined;
+}
+
+/** Codex's configured model; a run started with another --model should set IPC_MODEL. */
+function codexModel(env: NodeJS.ProcessEnv): string | undefined {
+  try {
+    const conf = readFileSync(join(env.CODEX_HOME ?? join(env.HOME ?? "", ".codex"), "config.toml"), "utf8");
+    return conf.match(/^model\s*=\s*"([^"]+)"/m)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
 /** A session-id keyed file; the id is a UUID, so it is always a safe file name. */
 const aliasFile = (sessionId: string): string => join(config.aliasDir, encodeURIComponent(sessionId));
 

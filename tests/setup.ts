@@ -7,3 +7,6 @@ import { join } from "node:path";
 
 process.env.CLAUDE_IPC_HOME = mkdtempSync(join(tmpdir(), "cipc-test-"));
 process.env.CLAUDE_IPC_TRANSCRIPT_ROOT = join(process.env.CLAUDE_IPC_HOME, "projects");
+// The sender label reads the shell the suite runs in (a Claude session, Codex, a plain terminal);
+// off here so a frame never depends on where the tests were started. Tests that need it pass one.
+process.env.CLAUDE_IPC_SENDER_LABEL = "0";

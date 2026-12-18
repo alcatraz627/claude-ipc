@@ -23,10 +23,27 @@ export type DeliveryState =
   | "accepted"
   | "declined";
 
+/** The program a message came from (claude code, codex, opencode, lm gemini, a plain cli) and its model. */
+export interface SenderLabel {
+  runtime: string;
+  model?: string;
+}
+
+/** Keep a sender label to short plain words, so it cannot stretch or forge a frame. */
+export function cleanSenderLabel(v: unknown): SenderLabel | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const word = (s: unknown) => (typeof s === "string" ? s.replace(/[^\w .:/@+-]/g, "").trim().slice(0, 40) : "");
+  const runtime = word((v as SenderLabel).runtime);
+  const model = word((v as SenderLabel).model);
+  return runtime ? { runtime, ...(model ? { model } : {}) } : undefined;
+}
+
 export interface ContextPtr {
   sessionId: string;
   transcriptPath: string;
   cwd: string;
+  // What the sender runs in and on, as the sender's client reported it: a label, not a proof.
+  sender?: SenderLabel;
   // The owner's own words and the turn they came from, for a receiver to re-check.
   // Travels here so it round-trips through every backend without a schema change.
   ownerQuote?: OwnerQuote;
