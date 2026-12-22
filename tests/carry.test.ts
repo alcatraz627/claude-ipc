@@ -202,3 +202,11 @@ test("a board post is readable on both machines, once, and does not echo", async
     expect(posts.some((p: { fromAlias: string }) => p.fromAlias === other)).toBe(true);
   }
 });
+
+test("a post whose author has left does not come back as the other machine's own", async () => {
+  await mac.own.boardPost({ from: "desk", topic: "pace", kind: "status", text: "from the mac" });
+  await round();
+  await mac.own.release("desk");
+  for (let i = 0; i < 4; i++) await round();
+  for (const c of [mac.own, pi.own]) expect((await c.boardRead({})).posts.length).toBe(1);
+});

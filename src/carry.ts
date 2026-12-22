@@ -135,12 +135,14 @@ async function carryOne(from: Side, to: Side, ledger: Ledger, count: CarryCount)
     }
   }
 
-  const carried = new Set(here.filter(isBox).map((e) => e.alias));
+  // A post outlives its author's mailbox, so the name alone tells a copy; only an agent still listed here may own such a name.
+  const own = new Set(here.filter((e) => !isBox(e)).map((e) => e.alias));
+  const isCopy = (author: string): boolean => author.startsWith(`${to.name}-`) && !own.has(author);
   const posts: BoardPost[] = (await from.client.boardRead({})).posts ?? [];
   const now = Math.floor(Date.now() / 1000);
   // Oldest first, so the newest status on a topic is the one that stands.
   for (const p of [...posts].reverse()) {
-    if (carried.has(p.fromAlias) || p.expiresAt - now < 60 || ledger.has(from.name, p.id)) continue;
+    if (isCopy(p.fromAlias) || p.expiresAt - now < 60 || ledger.has(from.name, p.id)) continue;
     const author = await open(p.fromAlias);
     if (!author) continue;
     try {
