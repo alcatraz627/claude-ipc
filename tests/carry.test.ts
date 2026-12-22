@@ -12,6 +12,7 @@ import { trustOf } from "../src/authority.ts";
 import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
 import { startBroker, type BrokerHandle } from "../src/broker/server.ts";
+import { tickSweeper } from "../src/broker/sweeper.ts";
 import { carry, Ledger, type Side } from "../src/carry.ts";
 import { Client } from "../src/client.ts";
 import { formatMessages } from "../src/hooks/shared.ts";
@@ -20,6 +21,8 @@ import { MemoryBackend } from "../src/storage/memoryBackend.ts";
 
 interface Machine {
   broker: BrokerHandle;
+  backend: MemoryBackend;
+  now: () => number;
   /** The machine's own agents. */
   own: Client;
   /** The job's way in, with tokens of its own. */
@@ -39,6 +42,8 @@ function machine(name: string, guarded: boolean): Machine {
   const sock = join(dir, `${name}.sock`);
   return {
     broker: startBroker({ router, socketPath: sock }),
+    backend,
+    now,
     own: new Client(sock, undefined, join(dir, name, "tokens")),
     side: { name, client: new Client(sock, undefined, join(dir, name, "job-tokens")), guarded },
   };
@@ -141,6 +146,21 @@ test("mail written while the road is shut waits, and mail to an agent that is go
   expect((await inbox(mac.side.client, "pi-media")).length).toBe(0);
 });
 
+test("mail nobody came for in two days is dropped on either machine and its sender is told, but a question that crossed is not", async () => {
+  await mac.own.send({ from: "desk", to: "pi-media", kind: "query", body: "crosses" });
+  await round();
+  const { msgId } = await mac.own.send({ from: "desk", to: "pi-media", kind: "query", body: "stays" });
+  await pi.own.send({ from: "media", to: "mac-desk", kind: "inform", body: "stays too" });
+  clock = 2 * 86400 + 60;
+  for (const m of [mac, pi]) tickSweeper(m.backend, m.now, () => `msg-${crypto.randomUUID().slice(0, 16)}`, undefined, 2 * 86400);
+  const told = await inbox(mac.own, "desk");
+  expect(told.map((m) => [m.fromAlias, m.corrId])).toEqual([["ipc", msgId]]);
+  expect(told[0]!.body).toContain("pi was not reached in time");
+  expect((await inbox(pi.own, "media")).filter((m) => m.fromAlias === "ipc").length).toBe(1);
+  await round();
+  expect((await inbox(pi.own, "media")).some((m) => m.body.startsWith("stays"))).toBe(false);
+});
+
 test("a stop between delivering and clearing loses nothing, and a double names its original", async () => {
   const { msgId } = await mac.own.send({ from: "desk", to: "pi-media", kind: "inform", body: "once" });
   const done = mac.side.client.done.bind(mac.side.client);
@@ -160,6 +180,16 @@ test("a stop between delivering and clearing loses nothing, and a double names i
   expect(bodies[0]).toContain(msgId);
   expect(bodies.length).toBe(3);
   expect(bodies[1]).toBe(bodies[2]!);
+});
+
+test("an agent on the Pi without session hooks, registered as a service, is reached and heard like any other", async () => {
+  await pi.own.register("code-99", { sessionId: "svc:code-99", cwd: "/work", service: true });
+  await pi.own.boardPost({ from: "code-99", topic: "check", kind: "status", text: "first post" });
+  await round();
+  expect((await mac.own.boardRead({})).posts.map((p: { fromAlias: string }) => p.fromAlias)).toEqual(["pi-code-99"]);
+  await mac.own.send({ from: "desk", to: "pi-code-99", kind: "inform", body: "seen" });
+  await round();
+  expect((await inbox(pi.own, "code-99")).map((m) => m.fromAlias)).toEqual(["mac-desk"]);
 });
 
 test("a board post is readable on both machines, once, and does not echo", async () => {

@@ -62,8 +62,10 @@ export class Ledger {
   }
 }
 
-/** An agent that can have a mailbox on the other machine: a session of its own, not a service, a seat or the owner. */
-const isAgent = (e: RegistryEntry): boolean => !e.service && !e.seat && !e.alias.includes("/") && e.alias !== "user" && e.alias !== "ipc";
+/** A mailbox this job made, on the machine that is not `name`, for one of the agents of `name`. */
+const standsFor = (name: string) => (e: RegistryEntry): boolean => e.service === true && e.alias.startsWith(`${name}-`);
+/** A name that can have a mailbox on the other machine: not a seat, and never the owner or the broker. */
+const isAgent = (e: RegistryEntry): boolean => !e.seat && !e.alias.includes("/") && e.alias !== "user" && e.alias !== "ipc";
 
 const peersOf = async (side: Side): Promise<RegistryEntry[]> => {
   const res = await side.client.list();
@@ -75,7 +77,8 @@ async function carryOne(from: Side, to: Side, ledger: Ledger, count: CarryCount)
   const here = await peersOf(from);
   const there = new Map((await peersOf(to)).map((e) => [e.alias, e]));
   const boxOf = (alias: string): string => `${from.name}-${alias}`;
-  let boxes = [...there.keys()].filter((a) => a.startsWith(`${from.name}-`) && there.get(a)!.service).length;
+  let boxes = [...there.values()].filter(standsFor(from.name)).length;
+  const isBox = standsFor(to.name);
 
   // The mailbox on `to` that stands for one of `from`'s agents, made the first time it is needed.
   const open = async (alias: string): Promise<string | null> => {
@@ -83,7 +86,7 @@ async function carryOne(from: Side, to: Side, ledger: Ledger, count: CarryCount)
     if (there.get(box)?.service) return box;
     if (there.has(box) || boxes >= MAX_MAILBOXES) return null;
     try {
-      await to.client.register(box, { sessionId: `svc:${box}`, cwd: "", service: true, caps: to.guarded ? [`device:${from.name}`] : [] });
+      await to.client.register(box, { sessionId: `svc:${box}`, cwd: "", service: true, caps: [`${to.guarded ? "device" : "carried"}:${from.name}`] });
     } catch (e) {
       if (e instanceof BrokerError) return null;
       throw e;
@@ -92,10 +95,12 @@ async function carryOne(from: Side, to: Side, ledger: Ledger, count: CarryCount)
     there.set(box, { alias: box, service: true } as RegistryEntry);
     return box;
   };
-  for (const e of here) if (isAgent(e) && e.status !== "offline") await open(e.alias);
+  // An agent without the session hooks registers as a service, and the other machine's agents do that, so its services
+  // are listed here too. This machine's own services (a dashboard, a bridge) get a mailbox there only once they write.
+  for (const e of here) if (isAgent(e) && !isBox(e) && (e.service ? to.guarded : e.status !== "offline")) await open(e.alias);
 
   const clear = (box: string, id: string): Promise<unknown> => from.client.done(box, [id]).catch((e) => { if (!(e instanceof BrokerError)) throw e; });
-  for (const box of here.filter((e) => e.service && e.alias.startsWith(`${to.name}-`)).map((e) => e.alias)) {
+  for (const box of here.filter(isBox).map((e) => e.alias)) {
     let waiting: Message[];
     try {
       waiting = (await from.client.check(box)).messages;
@@ -130,12 +135,12 @@ async function carryOne(from: Side, to: Side, ledger: Ledger, count: CarryCount)
     }
   }
 
-  const services = new Set(here.filter((e) => e.service).map((e) => e.alias));
+  const carried = new Set(here.filter(isBox).map((e) => e.alias));
   const posts: BoardPost[] = (await from.client.boardRead({})).posts ?? [];
   const now = Math.floor(Date.now() / 1000);
   // Oldest first, so the newest status on a topic is the one that stands.
   for (const p of [...posts].reverse()) {
-    if (services.has(p.fromAlias) || p.expiresAt - now < 60 || ledger.has(from.name, p.id)) continue;
+    if (carried.has(p.fromAlias) || p.expiresAt - now < 60 || ledger.has(from.name, p.id)) continue;
     const author = await open(p.fromAlias);
     if (!author) continue;
     try {
@@ -152,7 +157,7 @@ async function carryOne(from: Side, to: Side, ledger: Ledger, count: CarryCount)
   // An agent that has left the roster gives its mailbox back; the broker keeps one that still holds mail.
   const known = new Set(here.map((e) => e.alias));
   for (const [alias, e] of there) {
-    if (e.service && alias.startsWith(`${from.name}-`) && !known.has(alias.slice(from.name.length + 1))) {
+    if (standsFor(from.name)(e) && !known.has(alias.slice(from.name.length + 1))) {
       await to.client.release(alias).catch((x) => { if (!(x instanceof BrokerError)) throw x; });
     }
   }
@@ -222,7 +227,8 @@ export async function carryOver(opts: { device: string; host: string; name: stri
     do {
       const { mail, posts, failed } = await carry(here, there, ledger);
       markReached(opts.device);
-      if (mail + posts + failed) opts.log(`${opts.device}: ${mail} messages, ${posts} posts, ${failed} not delivered`);
+      if (mail + posts + failed) opts.log(`${opts.device}: ${mail} messages, ${posts} board, ${failed} not delivered`);
+      else if (!opts.forS) opts.log(`${opts.device}: nothing waiting`);
       if (Date.now() + opts.everyS * 1000 > until) break;
       await Bun.sleep(opts.everyS * 1000);
     } while (tunnel.exitCode === null);

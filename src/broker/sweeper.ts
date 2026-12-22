@@ -13,7 +13,7 @@
 
 import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { makeMessage } from "../models.ts";
+import { awayOf, makeMessage } from "../models.ts";
 import type { StorageBackend } from "../storage/base.ts";
 
 /**
@@ -72,6 +72,37 @@ export function reclaimStaleMarkers(deps: {
   return { blocked, alias };
 }
 
+/**
+ * Tell each sender whose mail for another machine is about to be dropped because nobody came for it.
+ *
+ * What has crossed has already left the mailbox, so everything still in it was never collected.
+ */
+function tellUncarried(backend: StorageBackend, now: () => number, newId: () => string, olderThanTs: number): void {
+  for (const row of backend.loadRegistry()) {
+    const away = awayOf(row.caps);
+    if (!away) continue;
+    for (const m of backend.pending(row.alias)) {
+      if (m.ts >= olderThanTs || m.fromAlias === "ipc" || m.toAlias !== row.alias) continue;
+      backend.closeAwaiting(m.id, "parked");
+      const note = makeMessage({
+        id: newId(),
+        kind: "response",
+        fromAlias: "ipc",
+        toAlias: m.fromAlias,
+        ts: now(),
+        corrId: m.id,
+        status: "ok",
+        errorCode: null,
+        terminal: true,
+        body: `not delivered: ${away} was not reached in time, so ${m.id} to ${row.alias} was dropped. Send it again if it still matters.`,
+        conversationId: m.conversationId,
+      });
+      backend.append(note);
+      backend.enqueue(note.id, m.fromAlias);
+    }
+  }
+}
+
 export function tickSweeper(
   backend: StorageBackend,
   now: () => number,
@@ -79,6 +110,7 @@ export function tickSweeper(
   retentionS?: number,
   tombstoneS?: number,
 ): number {
+  if (tombstoneS !== undefined) tellUncarried(backend, now, newId, now() - tombstoneS);
   // Retire messages that have sat undelivered past the tombstone window BEFORE the
   // purge, so a settled-and-aged row is deleted in the same tick. Message-age only.
   if (tombstoneS !== undefined) backend.tombstoneStale(now() - tombstoneS);

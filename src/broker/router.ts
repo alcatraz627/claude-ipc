@@ -12,7 +12,7 @@ import { sanitizeAlias } from "../aliasStore.ts";
 import { BOARD_DEFAULT_TTL_S, BOARD_MAX_TEXT, BOARD_MAX_TTL_S, BOARD_READ_CAP, normalizeTopic, oneLine } from "../board.ts";
 import { ttyForPid } from "../badge.ts";
 import { config } from "../config.ts";
-import { cleanSenderLabel, deliveryContext, deviceOf, makeMessage, MAX_RELAY_HOPS, withoutRole, type ContextPtr, type OwnerCard, type RelayHop, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
+import { awayOf, cleanSenderLabel, deliveryContext, deviceOf, makeMessage, MAX_RELAY_HOPS, withoutRole, type ContextPtr, type OwnerCard, type RelayHop, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
 import {
   isProjectAddress,
   normalizeProjectPath,
@@ -825,7 +825,7 @@ export class Router {
       opened = true;
       const ttl = a.ttlS ?? this.defaultTtlS;
       // Nothing to or from another machine is chased: its road may be shut for hours.
-      const away = !isProjectAddress(a.to) && deviceOf(this.registry.get(a.to)?.caps);
+      const away = !isProjectAddress(a.to) && awayOf(this.registry.get(a.to)?.caps);
       replyBy = device || away ? null : a.replyByS === undefined ? this.defaultReplyByS : a.replyByS;
       this.backend.openAwaiting(msg.id, ttl !== null ? this.now() + ttl : null, replyBy, this.now());
     }
@@ -845,7 +845,7 @@ export class Router {
       // broker honoured from one it dropped (an older broker does not know --expect-reply).
       owed: opened,
       ...(wake ? { wake: true } : {}),
-      recipient: rec ? { status: rec.status, lastSeen: rec.lastSeen, ...(deviceOf(rec.caps) ? { device: deviceOf(rec.caps) } : {}) } : undefined,
+      recipient: rec ? { status: rec.status, lastSeen: rec.lastSeen, ...(awayOf(rec.caps) ? { device: awayOf(rec.caps) } : {}) } : undefined,
     });
   }
 
@@ -1468,6 +1468,8 @@ export class Router {
     this.registry.touchByAct(a.alias);
     const boxes = this.sessionBoxes(a.alias);
     const waiting = new Map(this.backend.openAwaitings().map((w) => [w.originId, w.replyByS]));
+    // A mailbox that stands for another machine lets go of what has crossed. The question itself stays open for the answer.
+    const passedOn = awayOf(this.registry.get(a.alias)?.caps) !== null;
     const ended: string[] = [];
     const kept: { id: string; why: string }[] = [];
     for (const id of a.msgIds as string[]) {
@@ -1486,7 +1488,7 @@ export class Router {
         kept.push({ id, why: "not waiting in your mailbox, or shared work that needs a reply or consent" });
         continue;
       }
-      if (waiting.has(id) && (msg.kind === "query" || waiting.get(id) !== null)) {
+      if (!passedOn && waiting.has(id) && (msg.kind === "query" || waiting.get(id) !== null)) {
         kept.push({ id, why: `${msg.fromAlias} waits for an answer: claude-ipc reply ${id}, or decline it` });
         continue;
       }

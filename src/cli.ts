@@ -993,7 +993,7 @@ export async function run(
         if (wake && sent.msgId && sent.wake !== true) {
           console.error(`WARNING: --wake was NOT recorded, so ${to} will not be woken by ${sent.msgId}. A broker that predates --wake needs a restart.`);
         }
-        if (sent.msgId && (kind === "query" || kind === "request" || (kind === "inform" && sent.owed === true))) {
+        if (sent.msgId && !sent.recipient?.device && (kind === "query" || kind === "request" || (kind === "inform" && sent.owed === true))) {
           console.error(replyByContract(sent.msgId, to, sent.replyByS ?? null, sent.releaseAfterS ?? null));
         }
         if (kind === "inform" && sent.msgId) {
@@ -1023,7 +1023,7 @@ export async function run(
         if (away) {
           const { lastReached } = await import("./carry.ts");
           const at = lastReached(away);
-          console.error(`note: kept for ${away}, ${at === null ? "not reached yet" : `last reached ${humanAge(at, Math.floor(Date.now() / 1000))} ago`}`);
+          console.error(`note: kept for ${away}${at === null ? "" : `, last reached ${humanAge(at, Math.floor(Date.now() / 1000))} ago`}`);
         } else if (sent.recipient?.status === "offline") {
           console.error(
             `note: ${to} is offline on the roster (${offlineSince(sent.recipient.lastSeen)}); mail waits for them.`,

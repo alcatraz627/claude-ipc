@@ -90,17 +90,24 @@ export function withoutRole(ptr: (ContextPtr & { tier?: unknown }) | null | unde
   return context;
 }
 
-/** The capability that marks a service mailbox as standing for an agent on another machine: `device:pi`. */
-const DEVICE_CAP = /^device:([a-z0-9][a-z0-9-]{0,23})$/;
-
-/** The machine a mailbox stands for, or null for one that belongs to this machine. */
-export function deviceOf(caps: readonly string[] | undefined): string | null {
+/**
+ * The capabilities that mark a service mailbox as standing for an agent on another machine.
+ * `device:pi` also limits what its mail may ask for; `carried:mac` does not, for a machine that is trusted as this one is.
+ */
+const AWAY_CAP = /^(device|carried):([a-z0-9][a-z0-9-]{0,23})$/;
+const capName = (caps: readonly string[] | undefined, kinds: readonly string[]): string | null => {
   for (const cap of caps ?? []) {
-    const name = DEVICE_CAP.exec(cap)?.[1];
-    if (name) return name;
+    const m = AWAY_CAP.exec(cap);
+    if (m && kinds.includes(m[1]!)) return m[2]!;
   }
   return null;
-}
+};
+
+/** The machine a limited mailbox stands for, or null for every other mailbox. */
+export const deviceOf = (caps: readonly string[] | undefined): string | null => capName(caps, ["device"]);
+
+/** The machine a mailbox stands for, limited or not, or null for one that belongs to this machine. */
+export const awayOf = (caps: readonly string[] | undefined): string | null => capName(caps, ["device", "carried"]);
 
 export function deliveryContext(message: Message, coordinatorProject?: string): ContextPtr | null {
   const ptr = withoutRole(message.contextPtr);
