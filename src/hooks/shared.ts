@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { deriveAlias, readAliasForSession, sanitizeAlias } from "../aliasStore.ts";
-import { TIER_RULE, TIER_WORD, trustOf, USER_SENTINEL, type Tier, type Trust } from "../authority.ts";
+import { TIER_RULE, TIER_WORD, TIERS, trustOf, USER_SENTINEL, type Tier, type Trust } from "../authority.ts";
 import { BrokerError, type Client } from "../client.ts";
 import { config } from "../config.ts";
 import { owesReply } from "../owed.ts";
@@ -146,6 +146,8 @@ export function cardLines(m: { fromAlias: string; contextPtr?: ContextPtr | null
 function actions(m: InMsg, self: string, tier: Tier | undefined): string[] {
   // Unverified mail gets no work commands, only the way to say why nothing was done.
   if (tier === "unverified") return m.kind === "response" ? [] : [`   say so:  claude-ipc reply ${m.id} --from ${self} "<why you did not act>"`];
+  // Another machine is owed words and no work, so accepting is not offered.
+  if (tier === "device") return m.kind === "response" ? [] : [`   answer:  claude-ipc reply ${m.id} --from ${self} "<your answer>"`];
   if (m.kind === "request") {
     return [
       `   accept:  claude-ipc accept ${m.id} --as ${self}      (then do the work, then reply)`,
@@ -187,7 +189,7 @@ export function formatMessages(messages: InMsg[], self: string, cwd?: string, se
   // stays visible with that meaning attached rather than reading as a live alarm.
   const settled = messages.filter((m) => m.askState === "responded" || m.askState === "cancelled");
   const shown = messages.filter((m) => !settled.includes(m));
-  const counts: Record<Tier, number> = { owner: 0, colleague: 0, unverified: 0 };
+  const counts: Record<Tier, number> = { owner: 0, colleague: 0, device: 0, unverified: 0 };
   let coordinators = 0;
   const blocks = shown.map((m) => {
     const from = neutralizeFrame(m.fromAlias);
@@ -205,7 +207,7 @@ export function formatMessages(messages: InMsg[], self: string, cwd?: string, se
     return [head, body, ...(detail ? [`   ${detail}`] : []), ...cardLines(m, trust?.tier === "unverified"), ...actions(m, self, trust?.tier)].join("\n");
   });
   // Each tier's rule is stated once, above the messages, for the tiers this batch holds.
-  const tiers = (["owner", "colleague", "unverified"] as const).filter((t) => counts[t] > 0);
+  const tiers = TIERS.filter((t) => counts[t] > 0);
   const tally = tiers.map((t) => `${TIER_WORD[t]} ${counts[t]}`).join(" · ");
   const rules = [
     ...tiers.map((t) => `· ${TIER_RULE[t]}`),

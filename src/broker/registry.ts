@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { config } from "../config.ts";
-import { type Grant, type OwnerSession, type RegistryEntry } from "../models.ts";
+import { deviceOf, type Grant, type OwnerSession, type RegistryEntry } from "../models.ts";
 import { withinProject } from "../projectAddress.ts";
 import { isPendingDelivery, type StorageBackend } from "../storage/base.ts";
 
@@ -121,11 +121,13 @@ export class Registry {
       return { ok: false, replaced: false, token: null, sessionTokenRequired: true };
     }
     const token = candidates.length ? presentedToken! : `tok-${crypto.randomUUID()}`;
+    // A mailbox that stands for another machine stays one, so registering it again cannot raise its standing.
+    const device = deviceOf(prev?.caps);
     this.entries.set(alias, {
       alias,
       sessionId,
       cwd: info.cwd,
-      caps: info.caps ?? [],
+      caps: device ? [`device:${device}`, ...(info.caps ?? []).filter((c) => !c.startsWith("device:"))] : (info.caps ?? []),
       pid: info.pid ?? null,
       tty: info.tty ?? prev?.tty ?? null,
       lastSeen: this.now(),

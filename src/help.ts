@@ -403,6 +403,19 @@ export const VERBS: VerbHelp[] = [
     notes: ["Under launchd or systemd a stopped broker comes back; stop it there to keep it down."],
   },
   {
+    name: "carry",
+    summary: "carry mail and board posts to and from another machine",
+    usage: [`claude-ipc carry DEVICE [--host user@address] [--as mac] [--for 55s] [--every 5s]`],
+    flags: [
+      ["--host <address>", "where SSH finds it; default is DEVICE itself"],
+      ["--as <name>", "what this machine is called there; default mac"],
+      ["--for <window>", "keep carrying this long; default is one round"],
+      ["--every <window>", "how often within that; default 5s"],
+    ],
+    examples: [`claude-ipc carry pi --host user@address`, `claude-ipc send --to pi-NAME "text"`],
+    notes: ["An agent NAME there is DEVICE-NAME here. Only words cross: no quotes, cards or roles."],
+  },
+  {
     name: "serve",
     summary: "run the broker in this process",
     usage: [`claude-ipc serve`],
@@ -482,7 +495,7 @@ const GROUPS: Group[] = [
   {
     title: "BROKER",
     rows: [
-      ["daemon serve", "the broker: status, start, stop, run"],
+      ["daemon serve carry", "run the broker; mail to another machine"],
       ["prune", "drop peers offline past a window"],
       ["feedback", "report a problem to the maintainers"],
     ],

@@ -308,6 +308,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   who: ["json"],
   board: ["topic", "kind", "quote", "ttl", "all", "json", "from"],
   projects: [],
+  carry: ["host", "as", "for", "every"],
   daemon: [],
   serve: [],
   "-i": [],
@@ -987,7 +988,7 @@ export async function run(
           releaseAfterS?: number | null;
           owed?: boolean;
           wake?: boolean;
-          recipient?: { status: string; lastSeen: number };
+          recipient?: { status: string; lastSeen: number; device?: string };
         };
         if (wake && sent.msgId && sent.wake !== true) {
           console.error(`WARNING: --wake was NOT recorded, so ${to} will not be woken by ${sent.msgId}. A broker that predates --wake needs a restart.`);
@@ -1018,7 +1019,12 @@ export async function run(
         // Delivered ≠ heard: a send to a dark alias succeeds by design (mail
         // waits), so say what the roster shows rather than letting the sender
         // proceed blind — the two vb lanes lost hold-requests exactly this way.
-        if (sent.recipient?.status === "offline") {
+        const away = sent.recipient?.device;
+        if (away) {
+          const { lastReached } = await import("./carry.ts");
+          const at = lastReached(away);
+          console.error(`note: kept for ${away}, ${at === null ? "not reached yet" : `last reached ${humanAge(at, Math.floor(Date.now() / 1000))} ago`}`);
+        } else if (sent.recipient?.status === "offline") {
           console.error(
             `note: ${to} is offline on the roster (${offlineSince(sent.recipient.lastSeen)}); mail waits for them.`,
           );
@@ -1759,6 +1765,21 @@ export async function run(
         const { main } = await import("./broker/server.ts");
         main();
         await new Promise<void>(() => {});
+        return 0;
+      }
+      case "carry": {
+        const device = positional[0];
+        const name = /^[a-z0-9][a-z0-9-]{0,23}$/;
+        const as = String(flags.as ?? "mac");
+        const forS = parseDuration(String(flags.for ?? "0"));
+        const everyS = parseDuration(String(flags.every ?? "5s"));
+        const host = flags.host === undefined ? device : flags.host;
+        if (!device || !name.test(device) || !name.test(as) || as === device || typeof host !== "string" || host.startsWith("-") || forS === null || !everyS) {
+          console.error("carry needs the other machine: claude-ipc carry pi --host user@address [--as mac] [--for 55s] [--every 5s]");
+          return 2;
+        }
+        const { carryOver } = await import("./carry.ts");
+        await carryOver({ device, host, name: as, forS, everyS, log: out });
         return 0;
       }
       case "daemon": {

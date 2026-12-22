@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { clearAliasEverywhere, clearAliasForSession, selfSessionId, senderLabel } from "./aliasStore.ts";
 import { config } from "./config.ts";
-import { deliveryContext, makeMessage, sessionToken, withoutRole, type BoardKind, type Message, type ContextPtr } from "./models.ts";
+import { deliveryContext, deviceOf, makeMessage, sessionToken, withoutRole, type BoardKind, type Message, type ContextPtr } from "./models.ts";
 import type { OwnerQuote } from "./ownerProof.ts";
 import { isProjectAddress, projectPath, withinProject } from "./projectAddress.ts";
 import { fitsDelivery, encodeFrame, FrameDecoder, PROTOCOL_VERSION, type Op, type Request, type Response } from "./protocol.ts";
@@ -284,6 +284,7 @@ export class Client {
         }
         const entries = db.loadRegistry();
         const sender = entries.find((row) => row.alias === args.from);
+        if (deviceOf(sender?.caps)) throw new Error("Mail from another machine needs the broker to mark it");
         const authenticated = !!sender?.token && sender.token === this.tokenFor(args.from);
         if (ptr?.ownerQuote) {
           const tokens = db.sessionTokens(ptr.ownerQuote.sessionId);

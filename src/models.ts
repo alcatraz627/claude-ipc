@@ -75,6 +75,9 @@ export interface ContextPtr {
   // Set by the broker, never the sender: the registered session that asked the owner this
   // question. A signed answer goes back only while that same session still holds the name.
   askerSession?: string;
+  // Set by the broker, never the sender: the other machine this message was carried in from.
+  // Nothing else on such a message counts as proof of anything.
+  device?: string;
   // Set by the broker, never the sender: the sender holds the owner's coordinator grant
   // for the project the recipient works in.
   coordinator?: { project: string };
@@ -85,6 +88,18 @@ export function withoutRole(ptr: (ContextPtr & { tier?: unknown }) | null | unde
   if (!ptr) return null;
   const { coordinator, tier, ...context } = ptr;
   return context;
+}
+
+/** The capability that marks a service mailbox as standing for an agent on another machine: `device:pi`. */
+const DEVICE_CAP = /^device:([a-z0-9][a-z0-9-]{0,23})$/;
+
+/** The machine a mailbox stands for, or null for one that belongs to this machine. */
+export function deviceOf(caps: readonly string[] | undefined): string | null {
+  for (const cap of caps ?? []) {
+    const name = DEVICE_CAP.exec(cap)?.[1];
+    if (name) return name;
+  }
+  return null;
 }
 
 export function deliveryContext(message: Message, coordinatorProject?: string): ContextPtr | null {

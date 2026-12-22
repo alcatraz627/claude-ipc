@@ -39,6 +39,7 @@ _claude_ipc() {
     'tail:the live view, redrawn each second'
     'compose:guided send, pick a live peer, then a note'
     'daemon:the broker process, up or down'
+    'carry:carry mail and board posts to and from another machine'
     'serve:run the broker in this process'
     'prune:drop peers offline past a window'
     'feedback:report a problem to the claude-ipc maintainers'
@@ -84,6 +85,7 @@ _claude_ipc() {
     tail) _arguments '--once[print one frame and exit; also what a pipe gets]' '--operator[bodies for the whole machine]' '--all[older spelling of --operator]' '--help[print the command page]' ;;
     compose) _arguments '--from[sender; default is this session’s alias]:value:' '--help[print the command page]' ;;
     daemon) _arguments '--help[print the command page]' ;;
+    carry) _arguments '--host[where SSH finds it; default is DEVICE itself]:value:' '--as[what this machine is called there; default mac]:value:' '--for[keep carrying this long; default is one round]:value:' '--every[how often within that; default 5s]:value:' '--help[print the command page]' ;;
     serve) _arguments '--help[print the command page]' ;;
     prune) _arguments '--offline-for[default 1d]:value:' '--dry-run[list who would go and change nothing]' '--help[print the command page]' ;;
     feedback) _arguments '--from[sender; default is this session’s alias]:value:' '--body-file[read the text from a file]:value:' '--help[print the command page]' ;;

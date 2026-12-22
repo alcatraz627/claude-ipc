@@ -12,7 +12,7 @@ import { sanitizeAlias } from "../aliasStore.ts";
 import { BOARD_DEFAULT_TTL_S, BOARD_MAX_TEXT, BOARD_MAX_TTL_S, BOARD_READ_CAP, normalizeTopic, oneLine } from "../board.ts";
 import { ttyForPid } from "../badge.ts";
 import { config } from "../config.ts";
-import { cleanSenderLabel, deliveryContext, makeMessage, MAX_RELAY_HOPS, withoutRole, type ContextPtr, type OwnerCard, type RelayHop, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
+import { cleanSenderLabel, deliveryContext, deviceOf, makeMessage, MAX_RELAY_HOPS, withoutRole, type ContextPtr, type OwnerCard, type RelayHop, type DeliveredVia, type DeliveryState, type ErrorCode, type Kind, type Message, type Status } from "../models.ts";
 import {
   isProjectAddress,
   normalizeProjectPath,
@@ -66,6 +66,9 @@ export interface TrustOptions {
 
 /** How long an owner session from the dashboard or the CLI lasts. Frontdesk's kept session has no end. */
 const OWNER_SESSION_TTL_S = 12 * 3600;
+/** How much one other machine may put in front of agents here in an hour: messages, answers and board posts together. */
+const DEVICE_HOURLY_CAP = 60;
+
 const OWNER_LABEL = /^[a-z0-9][a-z0-9.-]{0,31}$/;
 
 /** How an act passed the identity check: proven by token, or let through by the grace window. */
@@ -422,6 +425,37 @@ export class Router {
     return ok({ revoked: removed });
   }
 
+  /** The mark for mail sent by a mailbox that stands for another machine, or null for one of ours. */
+  private deviceStamp(alias: string): ContextPtr | null {
+    const row = this.registry.get(alias);
+    const device = deviceOf(row?.caps);
+    return device ? { sessionId: row!.sessionId, cwd: "", transcriptPath: "", device } : null;
+  }
+
+  /** Why another machine may not write to this address, or null when it may. It reaches one named agent at a time, never the owner. */
+  private refusedForDevice(to: string, device: string): string | null {
+    if (to === "user") return `An agent on ${device} cannot write to the owner here. Ask an agent on this machine, which asks them.`;
+    if (to === "*" || isProjectAddress(to)) return `An agent on ${device} can write to one named agent here, not to everyone or to a project.`;
+    if (deviceOf(this.registry.get(to)?.caps)) return `${to} is on another device too, and mail is not passed on from here.`;
+    return null;
+  }
+
+  /** What each other machine has put in front of agents here lately, by machine name. */
+  private readonly deviceActs = new Map<string, number[]>();
+
+  /** Count one act from another machine, or refuse it when that machine has used up its hour. */
+  private overDeviceCap(alias: string, verb: string): Response | null {
+    const device = deviceOf(this.registry.get(alias)?.caps);
+    if (!device) return null;
+    const recent = (this.deviceActs.get(device) ?? []).filter((t) => t > this.now() - 3600);
+    this.deviceActs.set(device, recent);
+    if (recent.length >= DEVICE_HOURLY_CAP) {
+      return fail("rate_limited", `${device} has sent ${DEVICE_HOURLY_CAP} messages in the last hour, the most it may. Nothing was ${verb}.`);
+    }
+    recent.push(this.now());
+    return null;
+  }
+
   /**
    * Who may act on the board as `from`: a registered session that proved its token.
    *
@@ -473,6 +507,8 @@ export class Router {
       }
       ownerQuote = { words: q.words, sessionId: q.sessionId, entryUuid: q.entryUuid };
     }
+    const capped = this.overDeviceCap(a.from!, "posted");
+    if (capped) return capped;
     const ts = this.now();
     const id = `post-${this.newId().replace(/^msg-/, "")}`;
     const { replaced, topicExisted } = this.backend.boardPut({
@@ -585,6 +621,11 @@ export class Router {
     if (this.strict && !this.registry.has(a.from)) {
       return fail("not_registered", `${a.from} must register before sending (strict mode)`);
     }
+    const device = deviceOf(this.registry.get(a.from)?.caps);
+    if (device) {
+      const word = this.refusedForDevice(a.to, device);
+      if (word) return fail("not_allowed", `${word} Nothing was sent.`);
+    }
     // A message with no words delivers nothing and reads as ghosting on the
     // receiving end — refuse at the broker so EVERY client is covered, not just
     // the CLI's own guard (a whole agent lane once talked in zero bytes).
@@ -668,7 +709,7 @@ export class Router {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
     // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.
-    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, relayChain: _chain, relayOf: _relayOf, wake: _wake, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
+    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, relayChain: _chain, relayOf: _relayOf, wake: _wake, device: _device, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
     const senderPtr = a.contextPtr ? ({ ...given, ...(relay ? { ownerQuote: relay.quote, relayChain: relay.chain } : {}) } as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
@@ -733,6 +774,8 @@ export class Router {
         contextPtr!.askerSession = parent.contextPtr.askerSession;
       }
     }
+    // Mail from another machine keeps its words and loses every other claim it came with.
+    if (device) contextPtr = { ...this.deviceStamp(a.from)!, ...(expectReply ? { expectReply: true } : {}), ...(wake ? { wake: true } : {}) };
     contextPtr = withSenderLabel(contextPtr, a.sender, sender);
     const msg = makeMessage({
       id,
@@ -756,6 +799,8 @@ export class Router {
     if ((targets.length ? targets : [a.to]).some(target => !fitsDelivery(this.deliveryRole(msg, target)))) {
       return fail("oversize", "This message would be too large to deliver. Nothing was sent.");
     }
+    const capped = this.overDeviceCap(a.from, "sent");
+    if (capped) return capped;
     this.backend.append(msg);
     for (const t of targets) this.backend.enqueue(msg.id, t);
     // Project mail can't notify its own address — nudge the live sessions
@@ -779,7 +824,9 @@ export class Router {
     if (a.to !== "*" && (a.kind === "query" || a.kind === "request" || owedInform)) {
       opened = true;
       const ttl = a.ttlS ?? this.defaultTtlS;
-      replyBy = a.replyByS === undefined ? this.defaultReplyByS : a.replyByS;
+      // Nothing to or from another machine is chased: its road may be shut for hours.
+      const away = !isProjectAddress(a.to) && deviceOf(this.registry.get(a.to)?.caps);
+      replyBy = device || away ? null : a.replyByS === undefined ? this.defaultReplyByS : a.replyByS;
       this.backend.openAwaiting(msg.id, ttl !== null ? this.now() + ttl : null, replyBy, this.now());
     }
 
@@ -798,7 +845,7 @@ export class Router {
       // broker honoured from one it dropped (an older broker does not know --expect-reply).
       owed: opened,
       ...(wake ? { wake: true } : {}),
-      recipient: rec ? { status: rec.status, lastSeen: rec.lastSeen } : undefined,
+      recipient: rec ? { status: rec.status, lastSeen: rec.lastSeen, ...(deviceOf(rec.caps) ? { device: deviceOf(rec.caps) } : {}) } : undefined,
     });
   }
 
@@ -1164,7 +1211,7 @@ export class Router {
       return fail("no_peer", "the seat that sent this message has closed or expired");
     }
     const card = a.contextPtr?.card;
-    let contextPtr = stamp;
+    let contextPtr = this.deviceStamp(a.from) ?? stamp;
     if (card !== undefined) {
       if (a.from !== "user") return fail("wrong_sender", "Only the owner can send a signed answer.");
       if (!card || typeof card !== "object") return fail("incomplete", "The answer card is missing.");
@@ -1289,6 +1336,8 @@ export class Router {
     if (!fitsDelivery(this.deliveryRole(resp, origin.fromAlias))) {
       return fail("oversize", "This reply would be too large to deliver. Nothing was delivered and the question stays open; send a shorter reply.");
     }
+    const capped = this.overDeviceCap(a.from, "delivered");
+    if (capped) return capped;
     const delivered = this.backend.withDeliveryTransaction(() => {
       if (card?.nonce && !this.backend.claimReplyNonce(card.nonce)) return false;
       this.backend.append(resp);
@@ -1363,7 +1412,7 @@ export class Router {
       body: a.body ?? "",
       conversationId: origin.conversationId,
       senderAuthenticated: !stamp,
-      contextPtr: stamp,
+      contextPtr: this.deviceStamp(a.from) ?? stamp,
     });
     this.backend.append(resp);
     this.backend.enqueue(resp.id, origin.fromAlias);
@@ -1525,6 +1574,7 @@ export class Router {
     if (!a.from || !a.msgId) return fail("bad_args", "decline needs from + msgId");
     const actor = this.checkActor(req, a.from, "declined"); // only the recipient declines
     if ("denied" in actor) return actor.denied;
+    if (deviceOf(this.registry.get(a.from)?.caps)) return fail("not_allowed", "an agent on another device answers in words: use reply. Nothing was declined.");
     const stamp = this.identityStamp(actor);
     this.registry.touchByAct(a.from);
     const bad = this.notActable(a.msgId, a.from);
