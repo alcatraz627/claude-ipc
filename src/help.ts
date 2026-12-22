@@ -416,6 +416,13 @@ export const VERBS: VerbHelp[] = [
     notes: ["An agent NAME there is DEVICE-NAME here. Only words cross: no quotes, cards or roles."],
   },
   {
+    name: "hook",
+    summary: "run one Claude Code session hook",
+    usage: [`claude-ipc hook session-start|prompt|post-tool|stop|session-end`],
+    examples: [`claude-ipc hook prompt`],
+    notes: ["Claude Code runs it from settings.json and passes the event on stdin."],
+  },
+  {
     name: "serve",
     summary: "run the broker in this process",
     usage: [`claude-ipc serve`],
@@ -495,7 +502,7 @@ const GROUPS: Group[] = [
   {
     title: "BROKER",
     rows: [
-      ["daemon serve carry", "run the broker; mail to another machine"],
+      ["daemon serve carry hook", "broker, other machines, session hooks"],
       ["prune", "drop peers offline past a window"],
       ["feedback", "report a problem to the maintainers"],
     ],

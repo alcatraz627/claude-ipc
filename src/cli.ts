@@ -309,6 +309,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   board: ["topic", "kind", "quote", "ttl", "all", "json", "from"],
   projects: [],
   carry: ["host", "as", "for", "every"],
+  hook: [],
   daemon: [],
   serve: [],
   "-i": [],
@@ -1765,6 +1766,23 @@ export async function run(
         const { main } = await import("./broker/server.ts");
         main();
         await new Promise<void>(() => {});
+        return 0;
+      }
+      case "hook": {
+        // One program instead of one per hook, for a machine that gets claude-ipc as a single file.
+        const hooks: Record<string, () => Promise<{ main: () => Promise<void> }>> = {
+          "session-start": () => import("./hooks/sessionStart.ts"),
+          "session-end": () => import("./hooks/sessionEnd.ts"),
+          prompt: () => import("./hooks/userPromptSubmit.ts"),
+          "post-tool": () => import("./hooks/postToolUse.ts"),
+          stop: () => import("./hooks/stop.ts"),
+        };
+        const load = Object.hasOwn(hooks, positional[0] ?? "") ? hooks[positional[0]!] : undefined;
+        if (!load) {
+          console.error(`hook needs one of: ${Object.keys(hooks).join(", ")}`);
+          return 2;
+        }
+        await (await load()).main();
         return 0;
       }
       case "carry": {
