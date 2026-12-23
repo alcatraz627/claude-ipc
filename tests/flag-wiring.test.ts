@@ -147,8 +147,8 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     await cli(["reply", "--corr", "msg-1", "--from", "me", "--partial", "--body-file", f]);
     expect(captured("reply")[0]).toMatchObject({ corrId: "msg-1", from: "me", terminal: false, body: "the answer" });
     seen = [];
-    await cli(["reply", "msg-1", "--from", "me", "--status", "error"]);
-    expect(captured("reply")[0]).toMatchObject({ status: "error" });
+    await cli(["reply", "msg-1", "--from", "me", "--status", "error", "--cc"]);
+    expect(captured("reply")[0]).toMatchObject({ status: "error", cc: true });
     seen = [];
     expect(await cli(["reply", "msg-1", "--from", "me", "--body", "oops"])).toBe(2);
     expect(errs.join("\n")).toContain("positional");

@@ -74,11 +74,12 @@ export const VERBS: VerbHelp[] = [
   {
     name: "reply",
     summary: "answer an ask by its message id",
-    usage: [`claude-ipc reply <msg-id> [--from <alias>] [--status error] [--partial] "<body>"`],
+    usage: [`claude-ipc reply <msg-id> [--from <alias>] [--status error] [--partial] [--cc] "<body>"`],
     flags: [
       ["--from <alias>", "sender; default is this session's alias"],
       ["--status error", "answer with a failure"],
       ["--partial", "interim update; leave it off for the final reply"],
+      ["--cc", "copy the answer to everyone else in the conversation"],
       ["--body-file <path>", "read the body from a file"],
       ["--corr <msg-id>", "the id, as a flag instead of the first word"],
     ],
@@ -160,10 +161,10 @@ export const VERBS: VerbHelp[] = [
   {
     name: "cancel",
     summary: "abandon an ask you sent",
-    usage: [`claude-ipc cancel <msg-id>`],
+    usage: [`claude-ipc cancel <msg-id>`, `claude-ipc cancel <conversation-id>`],
     flags: [["--corr <msg-id>", "the id, as a flag"]],
     examples: [`claude-ipc cancel msg-123`],
-    notes: ["A later reply to a cancelled ask is dropped."],
+    notes: ["A later reply to a cancelled ask is dropped.", "A conversation id cancels every question of yours still open in it. Answers already given stay."],
   },
   {
     name: "supersede",

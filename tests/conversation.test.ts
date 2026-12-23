@@ -9,8 +9,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "../src/broker/registry.ts";
 import { Router } from "../src/broker/router.ts";
+import { sweepReplyDeadlines } from "../src/broker/sweeper.ts";
 import { describeConversation } from "../src/cli.ts";
+import { formatMessages } from "../src/hooks/shared.ts";
 import type { Message } from "../src/models.ts";
+import { holdsQuestion } from "../src/owed.ts";
 import type { Request } from "../src/protocol.ts";
 import type { StorageBackend } from "../src/storage/base.ts";
 import { MemoryBackend } from "../src/storage/memoryBackend.ts";
@@ -144,6 +147,43 @@ describe.each(stores)("one question to several agents (%s)", (_name, open) => {
     clock++;
     answer("a", idOf(sent, "a"), "3000");
     expect(soFar()).toEqual(["a", "b"]);
+  });
+
+  test("--cc: one copy each, nothing owed, one answer in the view", () => {
+    const sent = ask(["a", "b", "proj:/elsewhere/"]);
+    const conversationId = sent.result.conversationId as string;
+    const early = call("reply", { from: "a", corrId: idOf(sent, "a"), body: "soon", terminal: false, cc: true }, "a");
+    expect(early.error.code).toBe("bad_args");
+    const done = call("reply", { from: "a", corrId: idOf(sent, "a"), body: "3000, or did you mean the UI?", cc: true }, "a");
+    expect(done.result.copiedTo).toEqual(["b"]);
+    const copies = backend.history({ conversationId }).filter((m) => m.contextPtr?.copyOf);
+    expect(copies.map((m) => [m.toAlias, m.kind, m.contextPtr?.copyOf])).toEqual([["b", "inform", done.result.msgId as string]]);
+    expect(copies[0]!.body).toContain("3000");
+    expect(holdsQuestion(copies[0]!.body)).toBe(false);
+    expect(describeConversation(view(conversationId), clock).match(/3000/g)).toHaveLength(1);
+  });
+
+  test("cancel by conversation: open questions only, and only the asker's", () => {
+    const sent = ask(["a", "b", "c"]);
+    const id = sent.result.conversationId as string;
+    answer("a", idOf(sent, "a"), "3000");
+    expect(call("cancel", { corrId: id }, "b").error.code).toBe("nothing_open");
+    expect(call("cancel", { corrId: id }, "desk").result.withdrawnFrom).toEqual(["b", "c"]);
+    expect(states(view(id))).toEqual({ a: "answered", b: "cancelled", c: "cancelled" });
+  });
+
+  test("several silent agents: one notice naming them", () => {
+    const sent = ask(["a", "b", "c"], "which port?", { replyByS: 60 });
+    answer("a", idOf(sent, "a"), "3000");
+    clock += 5000;
+    answer("c", idOf(sent, "c"), "still looking", { terminal: false });
+    sweepReplyDeadlines(backend, () => clock, () => `msg-${++idn}`, 600);
+    const notices = backend.history({}).filter((m) => m.toAlias === "desk" && m.fromAlias === "ipc");
+    expect(notices).toHaveLength(2);
+    const text = formatMessages(notices, "desk");
+    expect(text.match(/NO REPLY YET/g)).toHaveLength(1);
+    expect(text).toContain("NO REPLY YET: b, c (acknowledged)");
+    expect(text).toContain("1 of 3 answered, waiting on b, c");
   });
 
   test("a stranger sees who was asked and none of the words, and reading wakes nobody", () => {

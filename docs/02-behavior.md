@@ -106,7 +106,11 @@ Everyone in a conversation can read all of it: whoever sent or received any of i
 claude-ipc send --conversation conv-msg-7f3a --to forge-ui --kind query "Does this match what you see?"
 ```
 
-The question names who else was asked. Each answer says how many have come in and who is still silent.
+The question names who else was asked. Each answer says how many have come in and who is still silent. When several stay silent past the deadline, the asker sees one notice naming all of them.
+
+`reply --cc` also sends a final answer to every other session in the conversation, as an inform that nobody owes a reply to. The owner and project mailboxes get no copy. `cancel <conversation-id>` withdraws every question of yours still open in it and keeps the answers already given.
+
+A conversation keeps its id when a message crosses to another machine, so `show` works on both; each side lists only what reached it. The broker on each machine makes the copies for its own agents.
 
 A broadcast, a seat, mail from another machine and a forwarded owner card each still go to one address. With the broker down, a send to several is refused.
 

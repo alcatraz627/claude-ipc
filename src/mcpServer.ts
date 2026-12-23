@@ -66,12 +66,13 @@ export function buildMcpServer(tools: IpcTools): McpServer {
 
   server.tool(
     "ipc_reply",
-    "Send the FINAL reply to a query/request by its corrId (terminal). For incremental work, ipc_ack on receipt and ipc_update as you go, then ipc_reply with the result.",
+    "Send the FINAL reply to a query/request by its corrId (terminal). For incremental work, ipc_ack on receipt and ipc_update as you go, then ipc_reply with the result. cc=true copies a final answer to everyone else in the conversation.",
     {
       corrId: z.string(),
       body: z.string(),
       terminal: z.boolean().optional(),
       status: z.enum(["ok", "error"]).optional(),
+      cc: z.boolean().optional(),
     },
     async (a) => asText(await tools.ipc_reply(a)),
   );
@@ -106,7 +107,7 @@ export function buildMcpServer(tools: IpcTools): McpServer {
 
   server.tool(
     "ipc_cancel",
-    "Abandon a query/request you sent (by corrId); the recipient is told, and a later reply to it is refused.",
+    "Abandon a query/request you sent (by corrId), or every open one you have in a conversation (by its id); the recipient is told, and a later reply to it is refused.",
     { corrId: z.string() },
     async (a) => asText(await tools.ipc_cancel(a)),
   );

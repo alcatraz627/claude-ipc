@@ -27,6 +27,7 @@ import { owesReply } from "../owed.ts";
 import { sameSignedCard, verifyOwnerCard } from "../ownerCard.ts";
 import type { OwnerQuote } from "../ownerProof.ts";
 import { isPendingDelivery, type StorageBackend } from "../storage/base.ts";
+import { groupNow } from "./group.ts";
 import type { Registry } from "./registry.ts";
 
 const ok = (result: unknown): Response => ({ ok: true, result });
@@ -452,15 +453,15 @@ export class Router {
   private readonly deviceActs = new Map<string, number[]>();
 
   /** Count one act from another machine, or refuse it when that machine has used up its hour. */
-  private overDeviceCap(alias: string, verb: string): Response | null {
+  private overDeviceCap(alias: string, verb: string, messages = 1): Response | null {
     const device = deviceOf(this.registry.get(alias)?.caps);
     if (!device) return null;
     const recent = (this.deviceActs.get(device) ?? []).filter((t) => t > this.now() - 3600);
     this.deviceActs.set(device, recent);
-    if (recent.length >= DEVICE_HOURLY_CAP) {
+    if (recent.length + messages > DEVICE_HOURLY_CAP) {
       return fail("rate_limited", `${device} has sent ${DEVICE_HOURLY_CAP} messages in the last hour, the most it may. Nothing was ${verb}.`);
     }
-    recent.push(this.now());
+    for (let i = 0; i < messages; i++) recent.push(this.now());
     return null;
   }
 
@@ -618,7 +619,8 @@ export class Router {
    */
   private sendToSeveral(req: Request, to: unknown[]): Response {
     const args = req.args as { from?: string; conversationId?: string; contextPtr?: ContextPtr };
-    const names = [...new Set(to.map((t) => String(t).trim()).filter(Boolean))];
+    const written = to.map((t) => String(t).trim()).filter(Boolean);
+    const names = [...new Set(written.map((t) => (isProjectAddress(t) ? projectAddress(projectPath(t)) : t)))];
     if (names.length < 2) return this.send({ ...req, args: { ...args, to: names[0] } } as Request);
     if (names.includes("*")) {
       return fail("bad_args", "a broadcast already goes to everyone. Name the agents to ask. Nothing was sent.");
@@ -777,7 +779,7 @@ export class Router {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
     // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.
-    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, relayChain: _chain, relayOf: _relayOf, wake: _wake, device: _device, group: _group, joins: _joins, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
+    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, relayChain: _chain, relayOf: _relayOf, wake: _wake, device: _device, group: _group, joins: _joins, cc: _cc, copyOf: _copy, silence: _silence, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
     const senderPtr = a.contextPtr ? ({ ...given, ...(relay ? { ownerQuote: relay.quote, relayChain: relay.chain } : {}) } as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
@@ -814,9 +816,15 @@ export class Router {
 
     // Knowing a conversation's id is not enough to write into it: somebody in it has to have
     // written to you, or you to them.
-    const earlier = a.conversationId ? this.backend.history({ conversationId: a.conversationId }) : [];
-    if (earlier.length && !this.isParty(earlier, this.sessionNames(a.from), sender?.cwd)) {
+    let earlier = a.conversationId ? this.backend.history({ conversationId: a.conversationId }) : [];
+    if (earlier.length && !awayOf(sender?.caps) && !this.isParty(earlier, this.sessionNames(a.from), sender?.cwd)) {
       return fail("not_a_party", `only members can write into ${a.conversationId}, and a member can bring ${a.from} in. Nothing was sent.`);
+    }
+    // Another machine checks its own members. A limited one is not believed about a conversation
+    // it was never in here, so its message starts a new one.
+    if (earlier.length && device && !this.isParty(earlier, this.sessionNames(a.from), undefined)) {
+      a.conversationId = undefined;
+      earlier = [];
     }
     const receiver = isProjectAddress(a.to) ? projectPath(a.to) : this.registry.get(a.to)?.cwd;
     const joins = earlier.length > 0 && a.to !== "*" &&
@@ -1289,6 +1297,7 @@ export class Router {
       terminal?: boolean;
       status?: Status;
       errorCode?: ErrorCode;
+      cc?: boolean; // also send it to everyone else in the conversation
       sender?: unknown;
     };
     if (!a.from || !a.corrId) return fail("bad_args", "reply needs from + corrId");
@@ -1297,6 +1306,11 @@ export class Router {
     if ("denied" in actor) return actor.denied;
     const stamp = this.identityStamp(actor);
     this.registry.touchByAct(a.from); // an authorized reply is proof of life
+    if (a.cc && (a.from === "user" || a.terminal === false)) {
+      return fail("bad_args", a.from === "user"
+        ? "the owner's answer goes to the agent that asked, because a copy would carry no signature. Nothing was delivered."
+        : "only a final answer is copied to the others. Nothing was delivered; send the update without --cc.");
+    }
     const origin = this.backend.originOf(a.corrId);
     const original = origin ?? this.backend.get(a.corrId);
     if (original?.fromAlias.includes("/") && original.contextPtr?.sessionId !== this.registry.get(original.fromAlias)?.sessionId) {
@@ -1358,7 +1372,7 @@ export class Router {
         // their own inform, or a response, still steers to send.
         if (msg.kind === "inform" && msg.fromAlias !== a.from) {
           return this.replyToInform(
-            { from: a.from, corrId: a.corrId, body: a.body, status: a.status, errorCode: a.errorCode, terminal: a.terminal },
+            { from: a.from, corrId: a.corrId, body: a.body, status: a.status, errorCode: a.errorCode, terminal: a.terminal, cc: a.cc },
             msg,
             stamp,
           );
@@ -1407,21 +1421,9 @@ export class Router {
     }
     const terminal = a.terminal ?? true;
     const late = aw?.closed === true;
-    const group = origin.contextPtr?.group;
-    if (group) {
-      const answered = new Set(terminal ? [origin.toAlias] : []);
-      const thread = this.backend.history({ conversationId: origin.conversationId ?? undefined });
-      for (const copy of thread) {
-        if (copy.contextPtr?.group?.question !== group.question || copy.kind === "response") continue;
-        if (thread.some((r) => r.corrId === copy.id && r.kind === "response" && r.terminal && r.fromAlias !== "ipc")) answered.add(copy.toAlias);
-      }
-      contextPtr = {
-        sessionId: "",
-        cwd: "",
-        transcriptPath: "",
-        ...contextPtr,
-        group: { question: group.question, asked: group.asked, answered: group.asked.filter((name) => answered.has(name)) },
-      };
+    const group = groupNow(this.backend, origin, terminal ? origin.toAlias : undefined);
+    if (group || a.cc) {
+      contextPtr = { sessionId: "", cwd: "", transcriptPath: "", ...contextPtr, ...(group ? { group } : {}), ...(a.cc ? { cc: true } : {}) };
     }
     contextPtr = withSenderLabel(contextPtr, a.sender, this.registry.get(a.from));
     const resp = makeMessage({
@@ -1441,15 +1443,17 @@ export class Router {
     });
     // Settle nothing the asker could never read: the stored response carries the question's
     // first line as well as the answer, so it can outgrow a delivery frame that each half fit.
-    if (!fitsDelivery(this.deliveryRole(resp, origin.fromAlias))) {
+    const copies = a.cc ? this.copiesOf(resp) : [];
+    if ([resp, ...copies].some((m) => !fitsDelivery(this.deliveryRole(m, m.toAlias)))) {
       return fail("oversize", "This reply would be too large to deliver. Nothing was delivered and the question stays open; send a shorter reply.");
     }
-    const capped = this.overDeviceCap(a.from, "delivered");
+    const capped = this.overDeviceCap(a.from, "delivered", 1 + copies.length);
     if (capped) return capped;
     const delivered = this.backend.withDeliveryTransaction(() => {
       if (card?.nonce && !this.backend.claimReplyNonce(card.nonce)) return false;
       this.backend.append(resp);
       this.backend.enqueue(resp.id, origin.fromAlias);
+      this.storeCopies(copies);
       if (terminal && (aw === null || !aw.closed)) this.backend.closeAwaiting(origin.id, "responded");
       // A partial ("on it, 20 min") leaves the ask open on purpose. It is still an
       // answer, so the recipient stops being chased — nudging someone who just told you
@@ -1477,6 +1481,7 @@ export class Router {
     });
     if (!delivered) return fail("nonce_used", "This answer nonce has already been used.");
     this.notify(origin.fromAlias);
+    for (const copy of copies) this.notify(copy.toAlias);
     // Say who the answer is waiting on if the asker has gone dark — a reply into
     // a dead session's mailbox reads as delivered while nobody may ever read it.
     const asker = this.registry.get(origin.fromAlias);
@@ -1485,7 +1490,51 @@ export class Router {
       terminal,
       late,
       asker: asker ? { status: asker.status, lastSeen: asker.lastSeen } : undefined,
+      ...(a.cc ? { copiedTo: copies.map((copy) => copy.toAlias) } : {}),
     });
+  }
+
+  /**
+   * An answer again, once for each other agent in its conversation.
+   *
+   * The asker, the replier, the owner and project mailboxes get none: everyone else is a
+   * session that wrote or was written to. The first line says no reply is needed, which is
+   * what keeps an answer holding a question from being owed by everybody who gets a copy.
+   * An answer to or from another machine crosses by itself, and the broker there copies it to
+   * that machine's agents, so they get none from here.
+   */
+  private copiesOf(resp: Message): Message[] {
+    if (!resp.conversationId) return [];
+    const { group: _group, cc: _cc, ...ptr } = resp.contextPtr ?? { sessionId: "", cwd: "", transcriptPath: "" };
+    const session = (alias: string): string | undefined => this.registry.get(alias)?.sessionId;
+    const had = new Set([session(resp.fromAlias), session(resp.toAlias), session("user"), undefined]);
+    const machine = (alias: string): string | null => awayOf(this.registry.get(alias)?.caps);
+    const crossesTo = new Set([machine(resp.fromAlias), machine(resp.toAlias)].filter((name) => name !== null));
+    const copies: Message[] = [];
+    for (const name of this.backend.history({ conversationId: resp.conversationId }).flatMap((m) => [m.fromAlias, m.toAlias])) {
+      const sid = session(name);
+      if (had.has(sid) || crossesTo.has(machine(name) ?? "")) continue;
+      had.add(sid);
+      copies.push(makeMessage({
+        id: this.newId(),
+        kind: "inform",
+        fromAlias: resp.fromAlias,
+        toAlias: name,
+        ts: resp.ts,
+        body: `Copy of ${resp.fromAlias}'s answer to ${resp.toAlias}. No reply needed.\n\n${resp.body}`,
+        conversationId: resp.conversationId,
+        senderAuthenticated: resp.senderAuthenticated,
+        contextPtr: { ...ptr, copyOf: resp.id },
+      }));
+    }
+    return copies;
+  }
+
+  private storeCopies(copies: Message[]): void {
+    for (const copy of copies) {
+      this.backend.append(copy);
+      this.backend.enqueue(copy.id, copy.toAlias);
+    }
   }
 
   /**
@@ -1494,7 +1543,7 @@ export class Router {
    * so no deadline, nudge, or release machinery ever runs for these.
    */
   private replyToInform(
-    a: { from: string; corrId: string; body?: string; status?: Status; errorCode?: ErrorCode; terminal?: boolean },
+    a: { from: string; corrId: string; body?: string; status?: Status; errorCode?: ErrorCode; terminal?: boolean; cc?: boolean },
     origin: Message,
     stamp: ContextPtr | null,
   ): Response {
@@ -1520,10 +1569,17 @@ export class Router {
       body: a.body ?? "",
       conversationId: origin.conversationId,
       senderAuthenticated: !stamp,
-      contextPtr: this.deviceStamp(a.from) ?? stamp,
+      contextPtr: a.cc
+        ? { sessionId: "", cwd: "", transcriptPath: "", ...(this.deviceStamp(a.from) ?? stamp), cc: true }
+        : this.deviceStamp(a.from) ?? stamp,
     });
+    const copies = a.cc ? this.copiesOf(resp) : [];
+    if (copies.some((m) => !fitsDelivery(this.deliveryRole(m, m.toAlias)))) {
+      return fail("oversize", "This reply would be too large to copy to the others. Nothing was delivered; send a shorter reply.");
+    }
     this.backend.append(resp);
     this.backend.enqueue(resp.id, origin.fromAlias);
+    this.storeCopies(copies);
     // The replier has acted on the inform — their own pending copy (and a sibling
     // alias's) stops counting. Project copies stay: an inform to a directory is
     // information for everyone, and one member answering claims nothing.
@@ -1533,12 +1589,14 @@ export class Router {
       if (this.registry.get(origin.toAlias)?.sessionId === fromSid) this.backend.markConsumed(a.corrId, origin.toAlias);
     }
     this.notify(origin.fromAlias);
+    for (const copy of copies) this.notify(copy.toAlias);
     const asker = this.registry.get(origin.fromAlias);
     return ok({
       msgId: resp.id,
       terminal: resp.terminal,
       late: false,
       asker: asker ? { status: asker.status, lastSeen: asker.lastSeen } : undefined,
+      ...(a.cc ? { copiedTo: copies.map((copy) => copy.toAlias) } : {}),
     });
   }
 
@@ -1743,6 +1801,20 @@ export class Router {
     return ok({ declined: true });
   }
 
+  /** Withdraw every question this session still has open in a conversation. Answers already given stay. */
+  private cancelConversation(req: Request, id: string, thread: Message[]): Response {
+    const me = this.aliasOfToken(req);
+    if (!me) return fail("unauthorized", "a session withdraws only its own questions, and this one has no identity token. Nothing was cancelled.");
+    const mine = this.sessionNames(me);
+    const open = thread.filter((m) => mine.has(m.fromAlias) && this.backend.isAwaitingOpen(m.id));
+    if (!open.length) return fail("nothing_open", `${me} has no open question in ${id}. Nothing was cancelled.`);
+    for (const m of open) {
+      const done = this.cancel({ ...req, args: { corrId: m.id } } as Request);
+      if (!done.ok) return done;
+    }
+    return ok({ cancelled: true, conversationId: id, withdrawnFrom: open.map((m) => m.toAlias) });
+  }
+
   /** The sender abandons an outstanding request; a later reply will be refused. */
   private cancel(req: Request): Response {
     const a = req.args as { corrId?: string };
@@ -1759,6 +1831,8 @@ export class Router {
           `${a.corrId} is ${msg.kind === "inform" ? "an" : "a"} ${msg.kind} — only your own open query/request can be cancelled`,
         );
       }
+      const thread = this.backend.history({ conversationId: a.corrId });
+      if (thread.length) return this.cancelConversation(req, a.corrId, thread);
       return fail("no_message", `no message with id ${a.corrId} — nothing to cancel`);
     }
     const actor = this.checkActor(req, origin.fromAlias, "cancelled");
@@ -2141,7 +2215,7 @@ export class Router {
   private conversation(req: Request): Response {
     const a = req.args as { id?: string; operator?: boolean };
     if (!a.id) return fail("bad_args", "conversation needs an id");
-    const all = this.backend.history({ conversationId: a.id });
+    const all = this.backend.history({ conversationId: a.id }).filter((m) => !m.contextPtr?.copyOf);
     if (!all.length) return fail("not_found", `no conversation ${a.id}`);
     const strip = this.stripForCaller(req, a.operator === true);
     const here = new Set(all.map((m) => m.id));

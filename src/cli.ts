@@ -290,7 +290,7 @@ function parseDuration(s: string): number | null {
 
 // Presence-only flags: never consume the following token as a value, so they can
 // sit anywhere on the line (e.g. `reply <id> --from x --partial <body...>`).
-const BOOLEAN_FLAGS = new Set(["partial", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply", "wake", "for-owner", "dry-run"]);
+const BOOLEAN_FLAGS = new Set(["partial", "cc", "consume", "no-reply-expected", "operator", "all", "service", "cursor", "unseen", "takeover", "expect-reply", "wake", "for-owner", "dry-run"]);
 
 function parse(argv: string[]): { cmd: string; positional: string[]; flags: Record<string, FlagValue> } {
   const cmd = argv[0] ?? "help";
@@ -325,7 +325,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   verify: ["json"],
   seat: ["peers", "ttl"],
   send: ["to", "to-project", "conversation", "from", "source", "quote", "card", "relay", "for-owner", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "wake", "no-reply-expected", "body", "body-file"],
-  reply: ["from", "corr", "status", "partial", "body", "body-file"],
+  reply: ["from", "corr", "status", "partial", "cc", "body", "body-file"],
   inbox: ["alias", "consume", "project"],
   count: ["alias", "project", "cursor", "unseen"],
   digest: ["project", "json"],
@@ -1147,8 +1147,16 @@ export async function run(
           body: replyBody,
           status: flags.status === "error" ? "error" : "ok",
           terminal: !flags.partial, // --partial → interim ack/update; default is the final reply
-        })) as { asker?: { status: string; lastSeen: number } };
+          ...(flags.cc ? { cc: true } : {}),
+        })) as { asker?: { status: string; lastSeen: number }; copiedTo?: string[] };
         out(replied);
+        if (flags.cc) {
+          console.error(
+            replied.copiedTo
+              ? `copied to: ${replied.copiedTo.join(", ") || "none"}`
+              : "copied to: none, the broker is older than --cc. Restart it to use copies.",
+          );
+        }
         if (replied.asker?.status === "offline") {
           console.error(
             `note: the asker is offline on the roster (${offlineSince(replied.asker.lastSeen)}); your answer waits for them.`,
@@ -1847,7 +1855,7 @@ export async function run(
         // human had no way to take back a query they no longer cared about.
         const corrId = positional[0] ?? String(flags.corr ?? "");
         if (!corrId) {
-          console.error("cancel <msg-id>   (the id of YOUR outstanding query/request)");
+          console.error("cancel <msg-id | conversation-id>   (YOUR open question, or all of yours in a conversation)");
           return 2;
         }
         out(await client.cancel(corrId, resolveSelfAlias()));

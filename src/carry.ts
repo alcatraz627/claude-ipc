@@ -115,13 +115,16 @@ async function carryOne(from: Side, to: Side, ledger: Ledger, count: CarryCount)
       if (m.fromAlias === "ipc" || m.toAlias !== box) { await clear(box, m.id); continue; }
       const sender = await open(m.fromAlias);
       const target = box.slice(to.name.length + 1);
-      const body = `${m.body}\n[${from.name} ${m.id}]`;
+      // Each machine knows the others who were asked by the names it uses for them.
+      const others = (m.kind === "response" ? [] : m.contextPtr?.group?.asked ?? []).filter((name) => name !== box);
+      const named = others.map((name) => (name.startsWith(`${to.name}-`) ? name.slice(to.name.length + 1) : `${from.name}-${name}`));
+      const body = `${m.body}\n[${from.name} ${m.id}${named.length ? ` · also asked: ${named.join(", ")}` : ""}]`;
       try {
         if (!sender) throw new BrokerError("no_mailbox", `${m.fromAlias} has no mailbox on ${to.name}`);
         const asked = m.kind === "response" && m.corrId ? ledger.original(to.name, m.corrId) : null;
         const res = asked
-          ? await to.client.reply({ from: sender, corrId: asked, body, terminal: m.terminal !== false, status: m.status === "error" ? "error" : "ok", ...(m.errorCode ? { errorCode: m.errorCode } : {}), ...unlabelled })
-          : await to.client.send({ from: sender, to: target, kind: m.kind === "query" || m.kind === "request" ? m.kind : "inform", body, ...(m.contextPtr?.expectReply ? { expectReply: true } : m.contextPtr?.wake ? { wake: true } : {}), ...unlabelled } as SendArgs);
+          ? await to.client.reply({ from: sender, corrId: asked, body, terminal: m.terminal !== false, status: m.status === "error" ? "error" : "ok", ...(m.errorCode ? { errorCode: m.errorCode } : {}), ...(m.contextPtr?.cc ? { cc: true } : {}), ...unlabelled })
+          : await to.client.send({ from: sender, to: target, kind: m.kind === "query" || m.kind === "request" ? m.kind : "inform", body, ...(m.conversationId ? { conversationId: m.conversationId } : {}), ...(m.contextPtr?.expectReply ? { expectReply: true } : m.contextPtr?.wake ? { wake: true } : {}), ...unlabelled } as SendArgs);
         ledger.add(from.name, m.id, res.msgId);
         count.mail++;
       } catch (e) {

@@ -46,8 +46,8 @@ export function createTools(client: Client, me: SelfIdentity) {
 
     ipc_check: (a: { consume?: boolean } = {}): Promise<unknown> => client.check(me.alias, a.consume ?? true),
 
-    ipc_reply: (a: { corrId: string; body: string; terminal?: boolean; status?: "ok" | "error" }): Promise<unknown> =>
-      client.reply({ from: me.alias, corrId: a.corrId, body: a.body, terminal: a.terminal, status: a.status }),
+    ipc_reply: (a: { corrId: string; body: string; terminal?: boolean; status?: "ok" | "error"; cc?: boolean }): Promise<unknown> =>
+      client.reply({ from: me.alias, corrId: a.corrId, body: a.body, terminal: a.terminal, status: a.status, ...(a.cc ? { cc: true } : {}) }),
 
     // Incremental replies: acknowledge on receipt and stream progress WITHOUT
     // ending the exchange, then ipc_reply (terminal) with the final result. All

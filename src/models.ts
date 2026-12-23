@@ -85,6 +85,12 @@ export interface ContextPtr {
   // Set by the broker, never the sender: the receiver was brought into a conversation that
   // had already begun, so there is something to read before answering.
   joins?: boolean;
+  // Set by the broker on an answer its author sent to everyone, so the other machine copies it to its own agents.
+  cc?: boolean;
+  // Set by the broker: this message is a copy of that answer, sent to the others in the conversation.
+  copyOf?: string;
+  // Set by the broker on its notice that no answer came: who stayed silent.
+  silence?: { to: string; acknowledged: boolean };
   // Set by the broker, never the sender: the sender holds the owner's coordinator grant
   // for the project the recipient works in.
   coordinator?: { project: string };

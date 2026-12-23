@@ -182,6 +182,23 @@ function conversationLines(m: InMsg): string[] {
   return m.contextPtr?.joins ? [`   what was said before: ${show}`] : [];
 }
 
+/** The broker writes one notice for each agent that stayed silent. Those about one question become one, naming them all. */
+function foldSilence(messages: InMsg[]): InMsg[] {
+  const byQuestion = new Map<string, InMsg[]>();
+  const questionOf = (m: InMsg): string | undefined => (m.fromAlias === "ipc" && m.contextPtr?.silence ? m.contextPtr.group?.question : undefined);
+  for (const m of messages) {
+    const question = questionOf(m);
+    if (question) byQuestion.set(question, [...(byQuestion.get(question) ?? []), m]);
+  }
+  return messages.flatMap((m) => {
+    const all = byQuestion.get(questionOf(m) ?? "") ?? [];
+    if (all.length < 2) return [m];
+    if (m !== all.at(-1)) return [];
+    const who = all.map(({ contextPtr }) => `${contextPtr!.silence!.to}${contextPtr!.silence!.acknowledged ? " (acknowledged)" : ""}`);
+    return [{ ...m, askState: undefined, body: `[claude-ipc] NO REPLY YET: ${who.join(", ")}. You may proceed without them; a late reply will still reach you.` }];
+  });
+}
+
 /**
  * Neutralize the frame delimiters in text that goes INSIDE a rendered frame.
  *
@@ -206,7 +223,7 @@ export function formatMessages(messages: InMsg[], self: string, cwd?: string, se
   // count. A parked ask is still answerable (a late reply lands), so its chase
   // stays visible with that meaning attached rather than reading as a live alarm.
   const settled = messages.filter((m) => m.askState === "responded" || m.askState === "cancelled");
-  const shown = messages.filter((m) => !settled.includes(m));
+  const shown = foldSilence(messages.filter((m) => !settled.includes(m)));
   const counts: Record<Tier, number> = { owner: 0, colleague: 0, device: 0, unverified: 0 };
   let coordinators = 0;
   const blocks = shown.map((m) => {

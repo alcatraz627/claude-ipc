@@ -507,6 +507,7 @@ export class Client {
     terminal?: boolean;
     status?: "ok" | "error";
     errorCode?: string;
+    cc?: boolean; // also send it to everyone else in the conversation
   }): Promise<any> {
     return this.call("reply", { ...(config.senderLabel ? { sender: senderLabel() } : {}), ...args }, args.from);
   }

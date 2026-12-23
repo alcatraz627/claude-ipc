@@ -13,8 +13,9 @@
 
 import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { awayOf, makeMessage } from "../models.ts";
+import { awayOf, makeMessage, type ContextPtr } from "../models.ts";
 import type { StorageBackend } from "../storage/base.ts";
+import { groupNow } from "./group.ts";
 
 /**
  * Reclaim the per-message and per-session marker files that nothing else deletes.
@@ -185,7 +186,7 @@ export function sweepReplyDeadlines(
     const origin = backend.originOf(a.originId);
     if (!origin) continue; // not a query/request origin — nothing to chase
 
-    const post = (toAlias: string, body: string, terminal: boolean): void => {
+    const post = (toAlias: string, body: string, terminal: boolean, contextPtr: ContextPtr | null = null): void => {
       const m = makeMessage({
         id: newId(),
         kind: "response", // already in every monitor's wake set, so it reaches an idle session
@@ -199,6 +200,7 @@ export function sweepReplyDeadlines(
         op: terminal ? null : "nudge",
         body,
         conversationId: origin.conversationId,
+        contextPtr,
       });
       backend.append(m);
       backend.enqueue(m.id, toAlias);
@@ -219,6 +221,7 @@ export function sweepReplyDeadlines(
     const acked = a.nudgeFrom > origin.ts;
 
     if (now() >= senderDue && a.nudgedStage < 2) {
+      const group = groupNow(backend, origin);
       post(
         origin.toAlias,
         `[claude-ipc] LAST CALL — ${origin.fromAlias} has been waiting ${waited} on ${origin.kind} ${origin.id}: "${preview(origin.body)}". Their reply deadline has passed, so they may now act without your answer. Reply now if one is coming: claude-ipc reply ${origin.id} --from <you> "<answer>"`,
@@ -230,6 +233,7 @@ export function sweepReplyDeadlines(
           (acked ? " (they DID acknowledge it — a snooze or a partial — but haven't answered)" : "") +
           `. You set --reply-by, so you may proceed without one. It is NOT a verdict on them: the ask stays open, and a late reply will still reach you.`,
         true,
+        group ? { sessionId: "", cwd: "", transcriptPath: "", group, silence: { to: origin.toAlias, acknowledged: acked } } : null,
       );
       backend.markNudged(origin.id, 2);
       backend.closeAwaiting(origin.id, "parked");
