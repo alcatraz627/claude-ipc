@@ -94,7 +94,8 @@ describe.skipIf(!haveTmux)("the built binary, in a terminal", () => {
     launch("-i");
     await waitFor(/front-entry/, "the identity picker listing the registered alias");
     tmux("send-keys", "-t", "e", "Escape");
-    const peers = await waitFor(/inbox · no identity/, "the PEERS tab with its inbox title");
+    // The finished frame: on a busy machine the first capture can hold half the picker and half the tab.
+    const peers = await waitFor(/^(?![\s\S]*act as which identity)[\s\S]*front-entry[\s\S]*inbox · no identity/, "the PEERS tab with its inbox title");
     expect(peers).toContain("front-entry");
     expect(peers).toContain("inbox · no identity");
     expect(peers).not.toContain("0 pending");
