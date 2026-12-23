@@ -24,14 +24,14 @@ export function createTools(client: Client, me: SelfIdentity) {
     ipc_list: (): Promise<unknown> => client.list(),
 
     ipc_send: (a: {
-      to: string;
+      to: string | string[];
       kind: "inform" | "query" | "request";
       body: string;
       conversationId?: string;
       ttlS?: number;
       relay?: string; // the id of a message you received that carried the owner's quoted words
     }): Promise<unknown> => {
-      if (!a.to) throw new Error("ipc_send requires an explicit `to` alias — targets are never inferred");
+      if (!a.to || a.to.length === 0) throw new Error("ipc_send requires an explicit `to` alias — targets are never inferred");
       return client.send({
         from: me.alias,
         to: a.to,

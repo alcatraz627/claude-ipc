@@ -47,6 +47,7 @@ export type Op =
   | "orphans"
   | "supersede"
   | "history"
+  | "conversation"
   | "status"
   | "count"
   | "prune"

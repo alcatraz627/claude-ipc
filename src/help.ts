@@ -34,9 +34,9 @@ export const VERBS: VerbHelp[] = [
   {
     name: "send",
     summary: "message a session or a project directory",
-    usage: [`claude-ipc send --to <alias> | --to-project <dir|name> [options] "<body>"`],
+    usage: [`claude-ipc send --to <alias>[,<alias>...] | --to-project <dir|name> [options] "<body>"`],
     flags: [
-      ["--to <alias>", "recipient session name"],
+      ["--to <alias>", "recipient session name; several with commas ask each, as one conversation"],
       ["--to-project <dir|name>", "any session working in that directory tree"],
       ["--from <alias>", "sender; default is this session's alias"],
       ["--kind inform|query|request", "inform by default; query and request are owed"],
@@ -57,6 +57,7 @@ export const VERBS: VerbHelp[] = [
       `claude-ipc send --to fable-ui "build is green"`,
       `claude-ipc send --to-project ~/Code/app --kind query "which port?"`,
       `claude-ipc send --to fable-ui --body-file note.md`,
+      `claude-ipc send --to fable-ui,forge --kind query "which port?"`,
     ],
     notes: [
       "A body with backticks, quotes or $() goes byte-exact through --body-file.",
@@ -65,6 +66,7 @@ export const VERBS: VerbHelp[] = [
       "--relay is refused when you did not receive that message, it carries no quote, or the words have already gone 4 hops.",
       "An ask is chased at --reply-by; 10m later you are told no answer came.",
       "Track delivery afterwards with: claude-ipc sent <msg-id>",
+      "Several names: one wrong name and nothing is sent. Read the answers together with: claude-ipc show <conversation-id>",
       "Project mail waits for any session working in that directory tree.",
     ],
   },
@@ -175,14 +177,14 @@ export const VERBS: VerbHelp[] = [
   },
   {
     name: "show",
-    summary: "one message: headers, body and replies",
-    usage: [`claude-ipc show <msg-id> [--json] [--operator]`],
+    summary: "one message with its replies, or a whole conversation",
+    usage: [`claude-ipc show <msg-id | conversation-id> [--json] [--operator]`],
     flags: [
-      ["--json", "the same object `status` returns"],
+      ["--json", "a message: the same object `status` returns. A conversation: questions, who was asked, messages"],
       ["--operator", "show bodies you are not a party to (the owner at a terminal)"],
       ["--all", "older spelling of --operator"],
     ],
-    examples: [`claude-ipc show msg-123`, `claude-ipc show msg-123 --json`],
+    examples: [`claude-ipc show msg-123`, `claude-ipc show msg-123 --json`, `claude-ipc show conv-msg-123`],
   },
   {
     name: "sent",

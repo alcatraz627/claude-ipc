@@ -109,6 +109,18 @@ describe("supersede + triage — router level", () => {
     void ask;
   });
 
+  test("two agents' answers to one question are both open; neither replaces the other", () => {
+    reg("other", "s-other", "/work");
+    const asked = okOf(call("send", { from: "boss", to: ["worker", "other"], kind: "query", body: "which port?" }, "boss")).sent as { msgId: string }[];
+    okOf(call("reply", { from: "worker", corrId: asked[0]!.msgId, body: "3000" }, "worker"));
+    clock += 60;
+    okOf(call("reply", { from: "other", corrId: asked[1]!.msgId, body: "8080" }, "other"));
+    okOf(call("leave", { alias: "boss" }, "boss"));
+    clock += 3000;
+    const rows = okOf(call("orphans", { project: "/work", triage: true })).orphans as { alias: string; open: number; folded: number }[];
+    expect(rows.find((r) => r.alias === "boss")).toMatchObject({ open: 2, folded: 0 });
+  });
+
   test("orphans --triage folds an explicitly-superseded message and counts it apart", () => {
     // worker dies holding two messages, the first superseded by the second
     const old = send("boss", "worker", "ship it");

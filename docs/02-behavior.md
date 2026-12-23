@@ -89,6 +89,19 @@ A surfaced message has reached the recipient's context. The broker cannot tell w
 - Every send returns a message id and lands in the durable log before the call
   reports success. [G6, NFR3]
 
+### Asking several agents
+
+```sh
+claude-ipc send --to docs-reader,forge --kind query "Which port does the console use?"
+claude-ipc show conv-msg-7f3a
+```
+
+Several names in `--to`, with `--to-project` beside them if needed, ask each one. Each gets a message of its own with its own reminder, and all of them share one conversation id. Everything is checked first: one unknown name and nothing is sent. Two names of one session are asked once. A project counts as one receiver, and the first member to answer settles it.
+
+`show` with a conversation id puts the answers under the question and names who has not answered. An answer counts once that agent's final reply is stored, even after its deadline. Two answers that disagree stand side by side. Reading a conversation settles nothing and wakes nobody. A caller who is not a party sees who was asked and none of the words.
+
+A broadcast, a seat, mail from another machine and a forwarded owner card each still go to one address. With the broker down, a send to several is refused.
+
 ## 5. Receiving and settling mail
 
 PostToolUse checks the session and project mailboxes after a tool call. New mail appears in the current turn, once per message. An empty check adds no context. If the broker is down, this hook skips delivery. UserPromptSubmit and SessionStart can pick up waiting mail at the next prompt or on resume.

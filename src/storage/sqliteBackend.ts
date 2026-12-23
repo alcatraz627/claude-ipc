@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS messages (
   terminal INTEGER, op TEXT, context_ptr TEXT, ttl_s INTEGER, ts REAL, sender_authenticated INTEGER);
 CREATE INDEX IF NOT EXISTS ix_msg_corr ON messages(corr_id);
 CREATE INDEX IF NOT EXISTS ix_msg_ts   ON messages(ts);
+CREATE INDEX IF NOT EXISTS ix_msg_conv ON messages(conversation_id);
 
 CREATE TABLE IF NOT EXISTS signed_reply_nonces (nonce TEXT PRIMARY KEY);
 

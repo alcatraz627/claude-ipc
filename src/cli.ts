@@ -11,7 +11,7 @@ import { checkDirectCard, ownerTerminalStamp, TIER_RULE, trustOf, USER_SENTINEL 
 import { BrokerError, Client } from "./client.ts";
 import { config } from "./config.ts";
 import { cardLines, formatBoard, markOrphanShown, orphanAlreadyShown } from "./hooks/shared.ts";
-import { humanAge, humanDuration, MAX_RELAY_HOPS, type ContextPtr, type Grant, type RegistryEntry, type RelayHop, type OwnerCard } from "./models.ts";
+import { humanAge, humanDuration, MAX_RELAY_HOPS, type ContextPtr, type Grant, type Message, type RegistryEntry, type RelayHop, type OwnerCard } from "./models.ts";
 import { mainHelp, verbHelp, verbPage, VERSION } from "./help.ts";
 import { colorEnabled, monitorSnapshot, runTail } from "./monitor.ts";
 import { holdsAskPhrase, owesReply, type OwedCandidate } from "./owed.ts";
@@ -168,6 +168,51 @@ function replyByContract(msgId: string, to: string, replyByS: number | null, rel
     `sent ${msgId} to ${to}. They get nudged at ${dur(replyByS)}; at ${dur(releaseAfterS)} you are told if no answer came.\n` +
     `  Final message in a chain: --no-reply-expected`
   );
+}
+
+interface Conversation {
+  conversationId: string;
+  questions: {
+    from: string;
+    kind: string;
+    ts: number;
+    body: string;
+    asked: { to: string; msgId: string; state: "answered" | "waiting" | "cancelled" | "told"; answeredBy: string | null; reminded: boolean; replies: Message[] }[];
+  }[];
+  messages: Message[];
+  incomplete: boolean;
+}
+
+/** A conversation as a person reads it: each question, then every agent asked with its answer or its silence. */
+export function describeConversation(c: Conversation, nowS: number): string {
+  const lines: string[] = [];
+  const shown = new Set<string>();
+  const indent = (text: string): string => text.split("\n").map((l) => (l ? `  ${l}` : "")).join("\n");
+  const ago = (ts: number): string => `${humanAge(ts, nowS)} ago`;
+  for (const q of c.questions) {
+    const answered = q.asked.filter((a) => a.state === "answered").length;
+    const told = q.asked.every((a) => a.state === "told");
+    const who = q.asked.length === 1 ? q.asked[0]!.to : `${q.asked.length} agents`;
+    lines.push(`${q.from} ${told ? "told" : "asked"} ${who} · ${ago(q.ts)}${told ? "" : ` · ${answered} of ${q.asked.length} answered`}`, indent(q.body), "");
+    for (const a of q.asked) {
+      shown.add(a.msgId);
+      const state = { answered: "answered", waiting: a.reminded ? "no answer yet, reminded" : "no answer yet", cancelled: "cancelled", told: "told" }[a.state];
+      const by = a.answeredBy && a.answeredBy !== a.to ? ` by ${a.answeredBy}` : "";
+      const last = a.replies.filter((r) => r.terminal).at(-1);
+      lines.push(`${a.to} · ${state}${by}${last ? ` ${ago(last.ts)}` : ""}`);
+      for (const r of a.replies) {
+        shown.add(r.id);
+        lines.push(indent(`${r.terminal ? "" : "so far: "}${r.body}`));
+      }
+      lines.push("");
+    }
+  }
+  for (const m of c.messages) {
+    if (shown.has(m.id) || m.fromAlias === "ipc") continue;
+    lines.push(`${m.fromAlias} → ${m.toAlias} · ${ago(m.ts)}`, indent(m.body), "");
+  }
+  if (c.incomplete) lines.push("older messages are no longer kept");
+  return lines.join("\n").trimEnd();
 }
 
 /**
@@ -706,12 +751,16 @@ export async function run(
         return proof.ok ? 0 : 1;
       }
       case "send": {
-        let to = String(flags.to ?? "");
+        const named = String(flags.to ?? "");
+        // A folder's name may hold a comma; an alias cannot.
+        const recipients = named.startsWith("proj:") ? [named] : named.split(",").map((n) => n.trim()).filter(Boolean);
         if (flags["to-project"]) {
           const dir = await resolveProjectDir(flags["to-project"], client);
           if (typeof dir !== "string") return 2; // resolveProjectDir already explained
-          to = `proj:${dir}`;
+          recipients.push(`proj:${dir}`);
         }
+        const several = recipients.length > 1;
+        const to = recipients.join(",");
         if (!to) {
           console.error(
             "send needs a recipient. Add --to <alias> or --to-project <dir>. See who's reachable: claude-ipc peers",
@@ -823,6 +872,10 @@ export async function run(
           }
           contextPtr = { sessionId: selfSessionId() ?? "", transcriptPath: "", cwd: process.cwd(), relayOf: flags.relay };
         } else if (flags.card !== undefined) {
+          if (several) {
+            console.error(`--card forwards the owner's signed card to one agent. Send it to each by name. NOTHING WAS SENT.`);
+            return 2;
+          }
           if (typeof flags.card !== "string" || !flags.card) {
             console.error(`--card wants the id of a message in your mailbox that carries the owner's card, such as: --card msg-123`);
             return 2;
@@ -923,7 +976,7 @@ export async function run(
           if (source) await client.register(source, { sessionId: `svc:${source}`, cwd: process.cwd(), service: true });
           res = await client.send({
             from,
-            to,
+            to: several ? recipients : to,
             kind,
             body: sendBody,
             ttlS: ttlSeconds, // already number | undefined; "bad" returned above
@@ -937,7 +990,13 @@ export async function run(
           // waits for it), and refuses only a name nobody ever registered. Turn that
           // bare no_peer into a discovery answer: name who's reachable now and who's
           // known-but-offline, so a typo'd or half-remembered recipient is easy to fix.
+          // A broker that predates this meets a list where it expects a name, and says so in its own way.
+          if (several && e instanceof BrokerError && e.code === "internal") {
+            console.error(`this broker cannot ask several agents yet; restart it with the current build. NOTHING WAS SENT.`);
+            return 1;
+          }
           if (e instanceof BrokerError && e.code === "no_peer") {
+            const to = (e.data as { to?: string } | undefined)?.to ?? recipients[0];
             const all = ((await client.list()).peers ?? []) as {
               alias: string;
               sessionId: string;
@@ -981,6 +1040,16 @@ export async function run(
           throw e; // any other refusal → the shared catch prints `error: code: …` and exits 1
         }
         out(res);
+        if (several && Array.isArray((res as { sent?: unknown }).sent)) {
+          const all = res as { conversationId: string; sent: { to: string; recipient?: { status: string; lastSeen: number } }[]; merged: { to: string; sameAs: string }[] };
+          console.error(`${kind === "inform" ? "told" : "asked"} ${all.sent.map((s) => s.to).join(", ")}`);
+          for (const m of all.merged) console.error(`  ${m.to} is ${m.sameAs} under another name, so it was asked once`);
+          for (const s of all.sent) {
+            if (s.recipient?.status === "offline") console.error(`  ${s.to} is offline (${offlineSince(s.recipient.lastSeen)}); the message waits`);
+          }
+          console.error(`read the answers together: claude-ipc show ${all.conversationId}`);
+          return 0;
+        }
         // An ask now carries a deadline, so say what it bought. A sender that knows
         // when it will be released can plan around silence instead of guessing at it.
         const sent = res as {
@@ -1570,10 +1639,25 @@ export async function run(
         // peeking the whole inbox and jq-filtering by id.
         const msgId = positional[0] ?? "";
         if (!msgId) {
-          console.error("show <msg-id>");
+          console.error("show <msg-id | conversation-id>");
           return 2;
         }
-        const st = (await client.status(msgId, resolveSelfAlias(), flags.operator === true || flags.all === true)) as {
+        const operator = flags.operator === true || flags.all === true;
+        let found: unknown;
+        try {
+          found = await client.status(msgId, resolveSelfAlias(), operator);
+        } catch (e) {
+          if (!(e instanceof BrokerError && e.code === "not_found")) throw e;
+          let talk: Conversation;
+          try {
+            talk = await client.conversation(msgId, resolveSelfAlias(), operator);
+          } catch {
+            throw e; // neither a message nor a conversation: say what was said before conversations could be shown
+          }
+          out(flags.json === true ? talk : describeConversation(talk, Math.floor(Date.now() / 1000)));
+          return 0;
+        }
+        const st = found as {
           message: { id: string; kind: string; fromAlias: string; toAlias: string; body: string; bodyHidden?: boolean; ts: number; corrId: string | null; conversationId: string | null; contextPtr?: ContextPtr | null };
           responses: { id: string; fromAlias: string; terminal: boolean }[];
         };

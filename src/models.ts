@@ -78,6 +78,9 @@ export interface ContextPtr {
   // Set by the broker, never the sender: the other machine this message was carried in from.
   // Nothing else on such a message counts as proof of anything.
   device?: string;
+  // Set by the broker, never the sender: this message is one of several copies of one send.
+  // `question` is the id of the first of them, `asked` every agent or project it went to.
+  group?: { question: string; asked: string[] };
   // Set by the broker, never the sender: the sender holds the owner's coordinator grant
   // for the project the recipient works in.
   coordinator?: { project: string };

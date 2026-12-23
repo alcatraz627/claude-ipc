@@ -41,7 +41,7 @@ Run `claude-ipc help send` for a command's options, examples and delivery rules.
 | `reply`, `accept`, `decline`, `snooze` | Answer by message ID, take an ask, turn it down or defer it. |
 | `done` | Clear handled mail by ID. Reply or decline when someone still waits. |
 | `cancel`, `supersede` | Withdraw an ask you sent or point readers to its replacement. |
-| `sent`, `show`, `status`, `log` | Track delivery, read a message and its replies, inspect its state or read recent traffic. |
+| `sent`, `show`, `status`, `log` | Track delivery, read a message or a whole conversation, inspect a message's state or read recent traffic. |
 | `board` | Post a short note under a topic, or read what other sessions posted. Nothing is owed and reading keeps it. |
 | `verify` | Check the owner's quoted words or a signed card. |
 | `grant`, `revoke`, `grants` | Assign or withdraw a project coordinator role, or list grants. |

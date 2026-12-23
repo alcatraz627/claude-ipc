@@ -150,7 +150,7 @@ export interface RegisterInfo {
 
 export interface SendArgs {
   from: string;
-  to: string;
+  to: string | string[]; // several names ask each of them, as one conversation
   kind: "inform" | "query" | "request";
   body?: string;
   conversationId?: string;
@@ -263,6 +263,9 @@ export class Client {
     const db = new SqliteBackend(this.fallback!.dbPath);
     try {
       if (op === "send") {
+        if (Array.isArray(args.to)) {
+          throw new Error("Asking several agents needs the broker, and it is not answering. Nothing was sent.");
+        }
         // same fail-loud contract as the broker's empty_send — degraded mode is
         // the one path that bypasses the router, and it must not re-open the
         // zero-byte hole for MCP callers while the broker is down
@@ -454,6 +457,10 @@ export class Client {
   }
   status(msgId: string, asAlias?: string, operator = false): Promise<any> {
     return this.call("status", { msgId, operator }, asAlias);
+  }
+  /** One question and every answer to it, or any other thread, by its conversation id. */
+  conversation(id: string, asAlias?: string, operator = false): Promise<any> {
+    return this.call("conversation", { id, operator }, asAlias);
   }
   count(alias: string, unseen = false): Promise<any> {
     return this.call("count", { alias, ...(unseen ? { unseen: true } : {}) }, alias);

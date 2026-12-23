@@ -47,7 +47,7 @@ export function buildMcpServer(tools: IpcTools): McpServer {
     "ipc_send",
     "Send a message to ANOTHER session you name explicitly in `to` (never inferred). kind: inform (FYI, no reply), query (ask, expect a reply), request (ask them to DO something — a proposal they must explicitly accept before acting).",
     {
-      to: z.string(),
+      to: z.union([z.string(), z.array(z.string())]).describe("one alias, or a list: each is asked, and the answers stay in one conversation"),
       kind: z.enum(["inform", "query", "request"]),
       body: z.string(),
       conversationId: z.string().optional(),

@@ -74,6 +74,12 @@ const OWNER_LABEL = /^[a-z0-9][a-z0-9.-]{0,31}$/;
 /** How an act passed the identity check: proven by token, or let through by the grace window. */
 type ActorCheck = { denied: Response } | { unverified: boolean };
 
+/** A checked message, ready to go: `store` writes it, `tell` wakes whoever should see it. */
+interface Prepared {
+  store: () => Record<string, unknown>;
+  tell: () => void;
+}
+
 export class Router {
   constructor(
     private backend: StorageBackend,
@@ -137,6 +143,8 @@ export class Router {
           return this.awaitReply(req);
         case "history":
           return this.history(req);
+        case "conversation":
+          return this.conversation(req);
         case "status":
           return this.status(req);
         case "count":
@@ -592,6 +600,66 @@ export class Router {
   }
 
   private send(req: Request): Response {
+    const { to } = req.args as { to?: unknown };
+    if (Array.isArray(to)) return this.sendToSeveral(req, to);
+    const ready = this.prepareSend(req);
+    if (!("store" in ready)) return ready;
+    const sent = ready.store();
+    ready.tell();
+    return ok(sent);
+  }
+
+  /**
+   * One question to several agents, kept as one conversation.
+   *
+   * Each agent gets a message of its own, with its own delivery and reminder, and all of them
+   * share one conversation id. Everything is checked before anything is stored, so one wrong
+   * name means nobody was asked.
+   */
+  private sendToSeveral(req: Request, to: unknown[]): Response {
+    const args = req.args as { from?: string; conversationId?: string; contextPtr?: ContextPtr };
+    const names = [...new Set(to.map((t) => String(t).trim()).filter(Boolean))];
+    if (names.length < 2) return this.send({ ...req, args: { ...args, to: names[0] } } as Request);
+    if (names.includes("*")) {
+      return fail("bad_args", "a broadcast already goes to everyone. Name the agents to ask. Nothing was sent.");
+    }
+    if (args.contextPtr?.card || args.contextPtr?.relayedCard) {
+      return fail("bad_args", "the owner's signed card goes to one agent at a time. Nothing was sent.");
+    }
+    const sender = args.from ? this.registry.get(args.from) : undefined;
+    if (sender?.seat || deviceOf(sender?.caps)) {
+      return fail("not_allowed", `${args.from} may write to one agent at a time. Nothing was sent.`);
+    }
+    // Two names of one session are one agent, and asking it twice helps nobody.
+    const merged: { to: string; sameAs: string }[] = [];
+    const bySession = new Map<string, string>();
+    const asked = names.filter((name) => {
+      const sid = isProjectAddress(name) ? undefined : this.registry.get(name)?.sessionId;
+      const first = sid && bySession.get(sid);
+      if (first) merged.push({ to: name, sameAs: first });
+      else if (sid) bySession.set(sid, name);
+      return !first;
+    });
+    const ids = asked.map(() => this.newId());
+    const conversationId = args.conversationId ?? `conv-${ids[0]}`;
+    const ready: Prepared[] = [];
+    for (const [i, name] of asked.entries()) {
+      const one = this.prepareSend({ ...req, args: { ...args, to: name, conversationId } } as Request, {
+        id: ids[i]!,
+        group: { question: ids[0]!, asked },
+      });
+      if (!("store" in one)) {
+        return one.ok ? one : { ...one, error: { ...one.error, data: { ...(one.error.data as object | undefined), to: name } } };
+      }
+      ready.push(one);
+    }
+    const sent = this.backend.withDeliveryTransaction(() => ready.map((one, i) => ({ to: asked[i], ...one.store() })));
+    for (const one of ready) one.tell();
+    return ok({ conversationId, sent, merged });
+  }
+
+  /** Check one message to one address. Nothing is stored and nobody is told until the caller says so. */
+  private prepareSend(req: Request, several?: { id: string; group: NonNullable<ContextPtr["group"]> }): Response | Prepared {
     const a = req.args as {
       from?: string;
       to?: string;
@@ -709,7 +777,7 @@ export class Router {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
     // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.
-    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, relayChain: _chain, relayOf: _relayOf, wake: _wake, device: _device, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
+    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, relayChain: _chain, relayOf: _relayOf, wake: _wake, device: _device, group: _group, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
     const senderPtr = a.contextPtr ? ({ ...given, ...(relay ? { ownerQuote: relay.quote, relayChain: relay.chain } : {}) } as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
@@ -744,7 +812,17 @@ export class Router {
       };
     }
 
-    const id = this.newId();
+    if (several) {
+      contextPtr = {
+        transcriptPath: "",
+        cwd: sender?.cwd ?? "",
+        ...contextPtr,
+        sessionId: contextPtr?.sessionId ?? sender?.sessionId ?? "",
+        group: several.group,
+      };
+    }
+
+    const id = several?.id ?? this.newId();
     // A directed query/request opens a thread: stamp it with a conversationId
     // (derived from its own id) so the correlated reply — which inherits the
     // origin's conversationId — and any follow-ups share one thread key that
@@ -801,15 +879,7 @@ export class Router {
     }
     const capped = this.overDeviceCap(a.from, "sent");
     if (capped) return capped;
-    this.backend.append(msg);
-    for (const t of targets) this.backend.enqueue(msg.id, t);
-    // Project mail can't notify its own address — nudge the live sessions
-    // working in that tree instead, so their channels/badges see it.
-    if (isProjectAddress(a.to)) {
-      for (const e of this.registry.list()) {
-        if (e.status !== "offline" && withinProject(e.cwd, projectPath(a.to))) this.notify(e.alias);
-      }
-    }
+    const to = a.to;
 
     // A directed query/request opens an awaiting (no auto-timeout unless a ttl was
     // given). The reply-by deadline resolves HERE, not in the CLI, so an MCP ask or
@@ -818,24 +888,17 @@ export class Router {
     // one peer that asks a question is chased the same way, and so is any inform sent
     // with --expect-reply. A plain inform to a project stays information for everyone,
     // so it opens nothing.
-    let replyBy: number | null = null;
-    let opened = false;
-    const owedInform = a.kind === "inform" && owesReply(msg) && (expectReply || !isProjectAddress(a.to));
-    if (a.to !== "*" && (a.kind === "query" || a.kind === "request" || owedInform)) {
-      opened = true;
-      const ttl = a.ttlS ?? this.defaultTtlS;
-      // Nothing to or from another machine is chased: its road may be shut for hours.
-      const away = !isProjectAddress(a.to) && awayOf(this.registry.get(a.to)?.caps);
-      replyBy = device || away ? null : a.replyByS === undefined ? this.defaultReplyByS : a.replyByS;
-      this.backend.openAwaiting(msg.id, ttl !== null ? this.now() + ttl : null, replyBy, this.now());
-    }
-
-    for (const t of targets) this.notify(t);
+    const owedInform = a.kind === "inform" && owesReply(msg) && (expectReply || !isProjectAddress(to));
+    const opened = to !== "*" && (a.kind === "query" || a.kind === "request" || owedInform);
+    // Nothing to or from another machine is chased: its road may be shut for hours.
+    const away = !isProjectAddress(to) && awayOf(this.registry.get(to)?.caps);
+    const replyBy = !opened || device || away ? null : a.replyByS === undefined ? this.defaultReplyByS : a.replyByS;
+    const ttl = a.ttlS ?? this.defaultTtlS;
     // Hand back the deadline the broker will actually honour (a CLI guess is a
     // number nothing enforces) and the roster's view of the recipient — a send to
     // a long-dark alias succeeds by design, but the sender deserves to know.
-    const rec = a.to !== "*" && !isProjectAddress(a.to) ? this.registry.get(a.to) : null;
-    return ok({
+    const rec = to !== "*" && !isProjectAddress(to) ? this.registry.get(to) : null;
+    const result = {
       msgId: msg.id,
       recipients: targets,
       conversationId,
@@ -846,7 +909,25 @@ export class Router {
       owed: opened,
       ...(wake ? { wake: true } : {}),
       recipient: rec ? { status: rec.status, lastSeen: rec.lastSeen, ...(awayOf(rec.caps) ? { device: awayOf(rec.caps) } : {}) } : undefined,
-    });
+    };
+    return {
+      store: () => {
+        this.backend.append(msg);
+        for (const t of targets) this.backend.enqueue(msg.id, t);
+        if (opened) this.backend.openAwaiting(msg.id, ttl !== null ? this.now() + ttl : null, replyBy, this.now());
+        return result;
+      },
+      tell: () => {
+        // Project mail can't notify its own address — nudge the live sessions
+        // working in that tree instead, so their channels/badges see it.
+        if (isProjectAddress(to)) {
+          for (const e of this.registry.list()) {
+            if (e.status !== "offline" && withinProject(e.cwd, projectPath(to))) this.notify(e.alias);
+          }
+        }
+        for (const t of targets) this.notify(t);
+      },
+    };
   }
 
   private check(req: Request): Response {
@@ -1087,7 +1168,8 @@ export class Router {
   /**
    * Is this message a countermanded arc a successor can fold? Two signals, honest
    * about strength: STRONG is an explicit `supersede` marker; WEAK is a later turn in
-   * the SAME thread and box (a likely-stale earlier turn, never a cross-thread guess).
+   * the SAME thread and box from the same sender (a likely-stale earlier turn, never a
+   * cross-thread guess). Another agent's answer to the same question replaces nothing.
    * Folding only hides it from the summary count — it stays in the box, answerable.
    */
   private isSuperseded(msg: Message, boxPeers: Message[]): boolean {
@@ -1098,7 +1180,7 @@ export class Router {
     if (msg.kind === "query" || msg.kind === "request") return false;
     if (!msg.conversationId) return false;
     return boxPeers.some(
-      (p) => p.id !== msg.id && p.conversationId === msg.conversationId && p.ts > msg.ts,
+      (p) => p.id !== msg.id && p.conversationId === msg.conversationId && p.fromAlias === msg.fromAlias && p.ts > msg.ts,
     ); // weak: a later turn in the same thread, same box — only for non-obligation kinds
   }
 
@@ -2022,6 +2104,56 @@ export class Router {
     const a = req.args as { peer?: string; since?: number; conversationId?: string; operator?: boolean };
     const strip = this.stripForCaller(req, a.operator === true);
     return ok({ messages: this.backend.history(a).map(strip) });
+  }
+
+  /**
+   * A whole conversation: each question, who was asked, and where each of them stands.
+   *
+   * A read and nothing more. An answer counts when a final reply from that agent is stored,
+   * because the reminder ledger still says "parked" after a late one.
+   */
+  private conversation(req: Request): Response {
+    const a = req.args as { id?: string; operator?: boolean };
+    if (!a.id) return fail("bad_args", "conversation needs an id");
+    const all = this.backend.history({ conversationId: a.id });
+    if (!all.length) return fail("not_found", `no conversation ${a.id}`);
+    const strip = this.stripForCaller(req, a.operator === true);
+    const here = new Set(all.map((m) => m.id));
+    const asks = new Map<string, Message[]>();
+    for (const m of all) {
+      const opened = m.kind === "query" || m.kind === "request" || this.backend.getAwaiting(m.id) !== null;
+      if (m.kind === "response" || m.fromAlias === "ipc" || (!opened && !m.contextPtr?.group)) continue;
+      const key = m.contextPtr?.group?.question ?? m.id;
+      asks.set(key, [...(asks.get(key) ?? []), m]);
+    }
+    const questions = [...asks.values()].map((copies) => ({
+      from: copies[0]!.fromAlias,
+      kind: copies[0]!.kind,
+      ts: copies[0]!.ts,
+      // Every copy holds the same words, so one the caller may read stands for all of them.
+      body: (copies.map(strip).find((m) => !(m as { bodyHidden?: boolean }).bodyHidden) ?? strip(copies[0]!)).body,
+      asked: copies.map((m) => {
+        const replies = all.filter((r) => r.kind === "response" && r.corrId === m.id && r.fromAlias !== "ipc");
+        const aw = this.backend.getAwaiting(m.id);
+        const answer = replies.find((r) => r.terminal);
+        const state = answer ? "answered" : aw?.closedReason === "cancelled" ? "cancelled" : aw || m.kind !== "inform" ? "waiting" : "told";
+        return {
+          to: m.toAlias,
+          msgId: m.id,
+          state,
+          answeredBy: answer?.fromAlias ?? null,
+          reminded: state === "waiting" && (aw?.nudgedStage ?? 0) > 0,
+          replies: replies.map(strip),
+        };
+      }),
+    }));
+    return ok({
+      conversationId: a.id,
+      questions,
+      messages: all.map(strip),
+      // Settled mail is deleted after a week, so an answer can outlive its question.
+      incomplete: all.some((m) => m.corrId !== null && m.corrId !== undefined && !here.has(m.corrId)),
+    });
   }
 
   /**
