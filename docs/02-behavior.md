@@ -98,7 +98,15 @@ claude-ipc show conv-msg-7f3a
 
 Several names in `--to`, with `--to-project` beside them if needed, ask each one. Each gets a message of its own with its own reminder, and all of them share one conversation id. Everything is checked first: one unknown name and nothing is sent. Two names of one session are asked once. A project counts as one receiver, and the first member to answer settles it.
 
-`show` with a conversation id puts the answers under the question and names who has not answered. An answer counts once that agent's final reply is stored, even after its deadline. Two answers that disagree stand side by side. Reading a conversation settles nothing and wakes nobody. A caller who is not a party sees who was asked and none of the words.
+`show` with a conversation id puts the answers under the question and names who has not answered. An answer counts once that agent's final reply is stored, even after its deadline. Two answers that disagree stand side by side. Reading a conversation settles nothing and wakes nobody.
+
+Everyone in a conversation can read all of it: whoever sent or received any of its messages, and anyone working in a project it was sent to. Proofs and transcript pointers stay with the message's own two ends. Anyone else sees who was asked and none of the words, and cannot write into it (`not_a_party`). A member brings somebody in by writing to them:
+
+```sh
+claude-ipc send --conversation conv-msg-7f3a --to forge-ui --kind query "Does this match what you see?"
+```
+
+The question names who else was asked. Each answer says how many have come in and who is still silent.
 
 A broadcast, a seat, mail from another machine and a forwarded owner card each still go to one address. With the broker down, a send to several is refused.
 

@@ -111,6 +111,41 @@ describe.each(stores)("one question to several agents (%s)", (_name, open) => {
     expect(backend.get(idOf(two, "b"))?.contextPtr?.group).toEqual({ question: idOf(two, "a"), asked: ["a", "b"] });
   });
 
+  test("everyone asked reads every answer, but not another's proof", () => {
+    const sent = ask(["a", "b"], "which port?", { contextPtr: { sessionId: "s-desk", cwd: "/w", transcriptPath: "/t.jsonl" } });
+    answer("b", idOf(sent, "b"), "8080");
+    const v = view(sent.result.conversationId as string, "a");
+    expect(v.questions[0]!.asked.find((x) => x.to === "b")!.replies[0]!.body).toBe("8080");
+    expect(v.messages.find((m) => m.toAlias === "b")!.contextPtr?.transcriptPath).toBe("");
+  });
+
+  test("late joiner: full history; outsider: refused", () => {
+    const sent = ask(["a", "b"]);
+    const conversationId = sent.result.conversationId as string;
+    const into = (from: string, to: string) => call("send", { from, to, kind: "query", body: "and you?", conversationId }, from);
+    expect(into("c", "a").error.code).toBe("not_a_party");
+    expect(JSON.stringify(view(conversationId, "c"))).not.toContain("which port?");
+    const joined = into("a", "c").result.msgId as string;
+    expect(backend.get(joined)?.contextPtr?.joins).toBe(true);
+    expect(view(conversationId, "c").questions[0]!.body).toBe("which port?");
+    // Someone already in it is not told there is something to catch up on.
+    expect(backend.get(into("c", "b").result.msgId as string)?.contextPtr?.joins).toBeUndefined();
+  });
+
+  test("each answer says who has answered so far", () => {
+    const sent = ask(["a", "b", "c"]);
+    const soFar = () => backend.history({}).filter((m) => m.kind === "response").at(-1)!.contextPtr!.group!.answered;
+    clock++;
+    answer("b", idOf(sent, "b"), "looking", { terminal: false });
+    expect(soFar()).toEqual([]);
+    clock++;
+    answer("b", idOf(sent, "b"), "8080");
+    expect(soFar()).toEqual(["b"]);
+    clock++;
+    answer("a", idOf(sent, "a"), "3000");
+    expect(soFar()).toEqual(["a", "b"]);
+  });
+
   test("a stranger sees who was asked and none of the words, and reading wakes nobody", () => {
     reg("stranger", "s-x", "/elsewhere");
     const sent = ask(["a", "b"]);

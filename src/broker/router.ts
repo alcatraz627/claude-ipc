@@ -777,7 +777,7 @@ export class Router {
       return fail("bad_args", "an owner quote must come from the authenticated sender's registered session");
     }
     // The identity and role stamps are the broker's word alone, so whatever the sender wrote there is dropped.
-    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, relayChain: _chain, relayOf: _relayOf, wake: _wake, device: _device, group: _group, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
+    const { unverifiedIdentity: _forged, cardParent: _parent, askerSession: _asker, relayChain: _chain, relayOf: _relayOf, wake: _wake, device: _device, group: _group, joins: _joins, ...given } = withoutRole(a.contextPtr) ?? ({} as Partial<ContextPtr>);
     const senderPtr = a.contextPtr ? ({ ...given, ...(relay ? { ownerQuote: relay.quote, relayChain: relay.chain } : {}) } as ContextPtr) : undefined;
     let contextPtr: ContextPtr | null = sender?.service
       ? { transcriptPath: "", cwd: sender.cwd, ...senderPtr, sessionId: sender.sessionId }
@@ -812,13 +812,23 @@ export class Router {
       };
     }
 
-    if (several) {
+    // Knowing a conversation's id is not enough to write into it: somebody in it has to have
+    // written to you, or you to them.
+    const earlier = a.conversationId ? this.backend.history({ conversationId: a.conversationId }) : [];
+    if (earlier.length && !this.isParty(earlier, this.sessionNames(a.from), sender?.cwd)) {
+      return fail("not_a_party", `only members can write into ${a.conversationId}, and a member can bring ${a.from} in. Nothing was sent.`);
+    }
+    const receiver = isProjectAddress(a.to) ? projectPath(a.to) : this.registry.get(a.to)?.cwd;
+    const joins = earlier.length > 0 && a.to !== "*" &&
+      !this.isParty(earlier, isProjectAddress(a.to) ? new Set([a.to]) : this.sessionNames(a.to), receiver);
+    if (several || joins) {
       contextPtr = {
         transcriptPath: "",
         cwd: sender?.cwd ?? "",
         ...contextPtr,
         sessionId: contextPtr?.sessionId ?? sender?.sessionId ?? "",
-        group: several.group,
+        ...(several ? { group: several.group } : {}),
+        ...(joins ? { joins: true } : {}),
       };
     }
 
@@ -1397,6 +1407,22 @@ export class Router {
     }
     const terminal = a.terminal ?? true;
     const late = aw?.closed === true;
+    const group = origin.contextPtr?.group;
+    if (group) {
+      const answered = new Set(terminal ? [origin.toAlias] : []);
+      const thread = this.backend.history({ conversationId: origin.conversationId ?? undefined });
+      for (const copy of thread) {
+        if (copy.contextPtr?.group?.question !== group.question || copy.kind === "response") continue;
+        if (thread.some((r) => r.corrId === copy.id && r.kind === "response" && r.terminal && r.fromAlias !== "ipc")) answered.add(copy.toAlias);
+      }
+      contextPtr = {
+        sessionId: "",
+        cwd: "",
+        transcriptPath: "",
+        ...contextPtr,
+        group: { question: group.question, asked: group.asked, answered: group.asked.filter((name) => answered.has(name)) },
+      };
+    }
     contextPtr = withSenderLabel(contextPtr, a.sender, this.registry.get(a.from));
     const resp = makeMessage({
       id: this.newId(),
@@ -2160,9 +2186,10 @@ export class Router {
    * What a caller may see of a message it isn't a party to.
    *
    * A party (sender/recipient, or a session in the message's project tree) sees
-   * everything; everyone else gets routing metadata but not the body or transcript
-   * pointer — the content that turns "monitor the fabric" into "read private
-   * traffic". The operator opts into the full firehose explicitly (`--operator`);
+   * everything. Somebody else in the same conversation sees the words, without the
+   * transcript pointer or any proof attached to them. Everyone else gets routing
+   * metadata but not the body or transcript pointer — the content that turns
+   * "monitor the fabric" into "read private traffic". The operator opts into the full firehose explicitly (`--operator`);
    * a confused agent's reflexive history() never carries that flag.
    */
   private static readonly HIDDEN_BODY = "[hidden: you are not a party to this message]";
@@ -2174,10 +2201,22 @@ export class Router {
     const selfEntry = self ? this.registry.list().find((e) => e.alias === self) : undefined;
     const mine = new Set(selfEntry?.sessionAliases ?? (self ? [self] : []));
     const cwd = selfEntry?.cwd;
+    const threads = new Map<string, boolean>();
+    const inThread = (id: string): boolean => {
+      const known = threads.get(id);
+      if (known !== undefined) return known;
+      const party = this.isParty(this.backend.history({ conversationId: id }), mine, cwd);
+      threads.set(id, party);
+      return party;
+    };
     return (message) => {
       const m = this.deliveryRole(message);
       if (operator) return m;
       if (self && this.involves(m, mine, cwd)) return m;
+      if (self && m.conversationId && inThread(m.conversationId)) {
+        const group = m.contextPtr?.group;
+        return { ...m, contextPtr: group ? { sessionId: "", cwd: "", transcriptPath: "", group } : null };
+      }
       // bodyHidden is the unforgeable form of the marker text (review #15)
       return { ...m, body: Router.HIDDEN_BODY, contextPtr: null, bodyHidden: true };
     };
@@ -2196,6 +2235,20 @@ export class Router {
     if (m.toAlias === "*") return true;
     if (!isProjectAddress(m.toAlias)) return false;
     return Boolean(cwd && withinProject(cwd, projectPath(m.toAlias)));
+  }
+
+  /** Every name the session behind this alias answers to. */
+  private sessionNames(alias: string): Set<string> {
+    const sid = this.registry.get(alias)?.sessionId;
+    return new Set([alias, ...(sid ? this.registry.list().filter((e) => e.sessionId === sid).map((e) => e.alias) : [])]);
+  }
+
+  /**
+   * Is this session in the conversation: did it send or receive any of it, or does it work in
+   * a project it was sent to? The broker's own notices and broadcasts bring nobody in.
+   */
+  private isParty(thread: Message[], names: Set<string>, cwd: string | undefined): boolean {
+    return thread.some((m) => m.fromAlias !== "ipc" && m.toAlias !== "*" && this.involves(m, names, cwd));
   }
 
   /** Non-blocking peek: has a correlated reply landed in this alias's inbox yet? */

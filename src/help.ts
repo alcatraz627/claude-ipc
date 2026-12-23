@@ -38,6 +38,7 @@ export const VERBS: VerbHelp[] = [
     flags: [
       ["--to <alias>", "recipient session name; several with commas ask each, as one conversation"],
       ["--to-project <dir|name>", "any session working in that directory tree"],
+      ["--conversation <id>", "bring the recipient into a conversation you are in"],
       ["--from <alias>", "sender; default is this session's alias"],
       ["--kind inform|query|request", "inform by default; query and request are owed"],
       ["--expect-reply", "make an inform owed, so the recipient's turn-end hook keeps it in view"],

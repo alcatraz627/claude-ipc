@@ -80,7 +80,11 @@ export interface ContextPtr {
   device?: string;
   // Set by the broker, never the sender: this message is one of several copies of one send.
   // `question` is the id of the first of them, `asked` every agent or project it went to.
-  group?: { question: string; asked: string[] };
+  // On an answer, `answered` is who has given a final one so far.
+  group?: { question: string; asked: string[]; answered?: string[] };
+  // Set by the broker, never the sender: the receiver was brought into a conversation that
+  // had already begun, so there is something to read before answering.
+  joins?: boolean;
   // Set by the broker, never the sender: the sender holds the owner's coordinator grant
   // for the project the recipient works in.
   coordinator?: { project: string };

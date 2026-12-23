@@ -164,6 +164,24 @@ function actions(m: InMsg, self: string, tier: Tier | undefined): string[] {
   return [];
 }
 
+/** What a message that is part of a conversation adds: who else was asked, how many have answered, where to read it all. */
+function conversationLines(m: InMsg): string[] {
+  if (!m.conversationId) return [];
+  const show = `claude-ipc show ${neutralizeFrame(m.conversationId)}`;
+  const names = (list: string[]): string => list.map(neutralizeFrame).join(", ");
+  const group = m.contextPtr?.group;
+  if (group && m.kind === "response") {
+    const waiting = group.asked.filter((name) => !group.answered?.includes(name));
+    const count = group.asked.length - waiting.length;
+    return [`   ${count} of ${group.asked.length} answered${waiting.length ? `, waiting on ${names(waiting)}` : ""} · read them together: ${show}`];
+  }
+  if (group) {
+    const others = group.asked.filter((name) => name !== m.toAlias);
+    return [`   also ${m.kind === "inform" ? "told" : "asked"}: ${names(others)} · all answers: ${show}`];
+  }
+  return m.contextPtr?.joins ? [`   what was said before: ${show}`] : [];
+}
+
 /**
  * Neutralize the frame delimiters in text that goes INSIDE a rendered frame.
  *
@@ -201,10 +219,10 @@ export function formatMessages(messages: InMsg[], self: string, cwd?: string, se
       const err = m.status === "error" ? `[${m.errorCode}] ` : "";
       const parked = m.askState === "parked" ? " (ask parked — sender released; a late answer still lands)" : "";
       const line = `⟨${m.kind} from ${from}${marks} · re ${m.corrId}⟩ ${err}${body}${parked}`;
-      return detail ? `${line}\n   ${detail}` : line;
+      return [line, ...(detail ? [`   ${detail}`] : []), ...conversationLines(m)].join("\n");
     }
     const head = `⟨${m.kind} from ${from}${marks} · ${m.id}⟩`;
-    return [head, body, ...(detail ? [`   ${detail}`] : []), ...cardLines(m, trust?.tier === "unverified"), ...actions(m, self, trust?.tier)].join("\n");
+    return [head, body, ...(detail ? [`   ${detail}`] : []), ...conversationLines(m), ...cardLines(m, trust?.tier === "unverified"), ...actions(m, self, trust?.tier)].join("\n");
   });
   // Each tier's rule is stated once, above the messages, for the tiers this batch holds.
   const tiers = TIERS.filter((t) => counts[t] > 0);

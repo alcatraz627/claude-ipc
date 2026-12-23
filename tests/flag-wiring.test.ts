@@ -121,6 +121,15 @@ describe("flag wiring — every allowlisted flag observably does something", () 
     expect(captured("send")[0]).toMatchObject({ replyByS: null });
   });
 
+  test("send: several names and a conversation reach the broker", async () => {
+    expect(await cli(["send", "--to", "peer", "--conversation", "conv-none", "--from", "me", "S3"])).toBe(2);
+    expect(captured("send")).toEqual([]);
+    seen = [];
+    await cli(["send", "--to", "peer, other", "--conversation", "conv-msg-1", "--from", "me", "--kind", "query", "S4"]);
+    expect(captured("conversation")[0]).toMatchObject({ id: "conv-msg-1" });
+    expect(captured("send")[0]).toMatchObject({ to: ["peer", "other"], conversationId: "conv-msg-1" });
+  });
+
   test("send: body-file carries the file's bytes; --body is a loud guard, not a silent drop", async () => {
     const f = join(scratch, "b.txt");
     writeFileSync(f, "from the file");

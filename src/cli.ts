@@ -324,7 +324,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   release: [],
   verify: ["json"],
   seat: ["peers", "ttl"],
-  send: ["to", "to-project", "from", "source", "quote", "card", "relay", "for-owner", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "wake", "no-reply-expected", "body", "body-file"],
+  send: ["to", "to-project", "conversation", "from", "source", "quote", "card", "relay", "for-owner", "kind", "ttl", "reply-by", "follow-up", "expect-reply", "wake", "no-reply-expected", "body", "body-file"],
   reply: ["from", "corr", "status", "partial", "body", "body-file"],
   inbox: ["alias", "consume", "project"],
   count: ["alias", "project", "cursor", "unseen"],
@@ -971,6 +971,16 @@ export async function run(
           );
           return 2;
         }
+        const conversation = flags.conversation === undefined ? undefined : String(flags.conversation);
+        if (conversation !== undefined) {
+          try {
+            await client.conversation(conversation, from);
+          } catch (e) {
+            if (!(e instanceof BrokerError && e.code === "not_found")) throw e;
+            console.error(`--conversation: no conversation ${conversation}. NOTHING WAS SENT.`);
+            return 2;
+          }
+        }
         let res: unknown;
         try {
           if (source) await client.register(source, { sessionId: `svc:${source}`, cwd: process.cwd(), service: true });
@@ -980,6 +990,7 @@ export async function run(
             kind,
             body: sendBody,
             ttlS: ttlSeconds, // already number | undefined; "bad" returned above
+            ...(conversation ? { conversationId: conversation } : {}),
             replyByS: replyBy,
             contextPtr,
             ...(expectReply ? { expectReply: true } : {}),
