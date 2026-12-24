@@ -50,6 +50,8 @@ export interface HookInput {
   hook_event_name?: string;
   source?: string;
   session_title?: string; // present on SessionStart only (set via --name / /rename)
+  /** Set when a helper agent's own step ran the hook. It shares its parent's session id, so mail shown there never reaches the session it was sent to. */
+  agent_id?: string;
 }
 
 export async function readHookInput(): Promise<HookInput> {

@@ -13,6 +13,7 @@ import { aliasFor, deliverContext, emitContext, readHookInput } from "./shared.t
 
 export async function main(): Promise<void> {
   const input = await readHookInput();
+  if (input.agent_id) return; // a helper's step: the mail waits for the session itself
   try {
     const client = new Client(config.socketPath);
     const ctx = await deliverContext(client, aliasFor(input), "hook", input.cwd ?? process.cwd(), input.session_id);

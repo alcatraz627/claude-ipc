@@ -175,7 +175,7 @@ host (Claude Code), not a design choice, and it bounds every behavior:
 | Recipient state | Reachable | Earliest opportunity |
 |-----------------|-----------|----------------------|
 | running, push channel available | yes, proactively while idle | immediately |
-| running, using tools | yes | after the next tool call (PostToolUse) |
+| running, using tools | yes | after the next tool call (PostToolUse) of the session itself, never of a helper agent |
 | waiting for a prompt | yes | when the next prompt is submitted |
 | exited / closed | yes (queued) | next start/resume |
 | any | yes | on-demand pull |

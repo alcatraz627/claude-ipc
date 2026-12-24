@@ -129,6 +129,17 @@ describe("hook lifecycle — the wiring, not just the RPC", () => {
     expect((await client.check(alias)).messages.map((m: { body: string }) => m.body)).toEqual(["mid-turn question?"]);
   });
 
+  test("a helper agent's steps never take its parent's mail", async () => {
+    const alias = "hl-parent";
+    const session = { session_id: "sid-hl-parent", cwd: "/elsewhere", session_title: alias };
+    const client = new Client(sock, undefined, join(HOME, "tokens"));
+    await client.register(alias, { sessionId: session.session_id, cwd: "/elsewhere" });
+    await client.send({ from: "hl-mailer", to: alias, kind: "inform", body: "for the main window" });
+    const helper = { ...session, agent_id: "abuilder-2c961b970abf699b", agent_type: "builder" };
+    for (const hook of ["postToolUse.ts", "userPromptSubmit.ts", "stop.ts"]) expect(await runHook(hook, helper)).toBe("");
+    expect(await runHook("postToolUse.ts", session)).toContain("for the main window");
+  });
+
   test("an unwritable hook stdout leaves the notice available in the inbox", async () => {
     const alias = "hl-write-error";
     const session = { session_id: "sid-write-error", cwd: projDir, session_title: alias, hook_event_name: "PostToolUse" };

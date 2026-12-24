@@ -191,6 +191,7 @@ export async function main(): Promise<void> {
   } catch {
     // broker unreachable — heartbeat is best-effort
   }
+  if (input.agent_id) return; // a helper's turn ended, not this session's
 
   // Turn-end push. A broker-down check throws → we fall through and never block:
   // a dead broker must not wedge a session at its turn boundary.
