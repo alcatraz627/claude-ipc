@@ -624,6 +624,19 @@ export async function run(
           );
           return 2;
         }
+        // A service keeps its name when a session registers it, so that session would stay invisible
+        // as an agent while being told it was registered. Say so instead.
+        if (!service && flags.takeover !== true) {
+          const held = ((await client.list()).peers ?? []).find((p: { alias: string; service?: boolean }) => p.alias === alias && p.service === true);
+          if (held) {
+            console.error(
+              `"${alias}" belongs to a service, so nobody would see this session as a running agent under it.\n` +
+                `Take the name if that service is gone: claude-ipc register ${alias} --takeover\n` +
+                `Or pick another: claude-ipc register ${alias}-dev`,
+            );
+            return 1;
+          }
+        }
         // Bind the alias to the real session, then record the side-file so the
         // per-turn hooks resolve to it immediately. (Mail already queued to the
         // session's previous alias is not chased — see the register-rebind note in

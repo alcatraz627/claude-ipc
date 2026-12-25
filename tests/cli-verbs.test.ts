@@ -54,6 +54,25 @@ describe("CLI verbs: show / owed / feedback", () => {
     broker.stop();
   });
 
+  test("register refuses a name a service holds, and --takeover makes the session a running agent under it", async () => {
+    const c = new Client(sock);
+    const name = uniq("cv-svc");
+    await c.register(name, { sessionId: `svc:${name}`, cwd: "/svc", service: true });
+    const before = process.env.CLAUDE_CODE_SESSION_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = uniq("cv-session");
+    try {
+      const row = async () => ((await c.list()).peers as { alias: string; sessionId: string }[]).find((p) => p.alias === name)!.sessionId;
+      expect(await run(["register", name], { socketPath: sock })).toBe(1);
+      expect(errs.join("\n")).toContain("belongs to a service");
+      expect(await row()).toBe(`svc:${name}`);
+      expect(await run(["register", name, "--takeover"], { socketPath: sock })).toBe(0);
+      expect(await row()).toBe(process.env.CLAUDE_CODE_SESSION_ID);
+    } finally {
+      if (before === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = before;
+    }
+  });
+
   test("show renders one message readably, party-scoping the body", async () => {
     const c = new Client(sock);
     const asker = uniq("cv-asker");

@@ -113,7 +113,11 @@ export class Registry {
     // a service refresh keeps its synthetic svc: sid and never reads as a
     // takeover — re-registering a service is maintenance, not succession, and
     // coupling it to a human session's sid would drag its liveness along (LOW-2)
-    const svcRefresh = prev?.service === true;
+    // The exception is a session that asks for the name outright: its row then stands for
+    // the session, or the desk would never count the agent behind it as running.
+    const claimed = prev?.service === true && info.service !== true && info.takeover === true
+      && !info.sessionId.startsWith("svc:") && prev.sessionId !== "svc:user" && !deviceOf(prev.caps);
+    const svcRefresh = prev?.service === true && !claimed;
     const replaced = !svcRefresh && prev !== undefined && prev.sessionId !== info.sessionId;
     const sessionId = svcRefresh ? prev!.sessionId : info.sessionId;
     const candidates = this.backend.sessionTokens(sessionId);
@@ -139,7 +143,7 @@ export class Registry {
       ...(replaced && prev ? { succeededSid: prev.sessionId } : prev?.succeededSid ? { succeededSid: prev.succeededSid } : {}),
       // service is sticky like succession: once a service identity, always one,
       // until a human deliberately removes the row
-      ...(info.service === true || prev?.service ? { service: true } : {}),
+      ...(info.service === true || svcRefresh ? { service: true } : {}),
       token,
     });
     this.touchSiblings(info.sessionId, alias); // registering IS a liveness signal for the whole session

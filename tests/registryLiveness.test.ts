@@ -35,6 +35,19 @@ describe("registry liveness", () => {
     expect(statusOf(later, "busy")).toBe("idle");
   });
 
+  test("a session gets a service's name only by asking for it outright, and never the owner's", () => {
+    const reg = setup(1000);
+    const row = (alias: string) => reg.list().find((p) => p.alias === alias)!;
+    const token = reg.register("bfb", { sessionId: "svc:bfb", cwd: "/svc", service: true }).token!;
+    reg.register("bfb", { sessionId: "s1", cwd: "/tmp", pid: ALIVE }, token);
+    expect([row("bfb").sessionId, row("bfb").service]).toEqual(["svc:bfb", true]);
+    expect(reg.register("bfb", { sessionId: "s1", cwd: "/tmp", pid: ALIVE, takeover: true }, token, token).ok).toBe(true);
+    expect([row("bfb").sessionId, row("bfb").service]).toEqual(["s1", undefined]);
+    const owner = reg.register("user", { sessionId: "svc:user", cwd: "/", service: true }).token!;
+    reg.register("user", { sessionId: "s1", cwd: "/tmp", pid: ALIVE, takeover: true }, owner, owner);
+    expect(row("user").sessionId).toBe("svc:user");
+  });
+
   test("an ancient row is offline even when its pid is alive", () => {
     // A pid outlives its owner by reuse, so the process floor is bounded. One
     // roster pid came back as an Apple system process within a day; past the
