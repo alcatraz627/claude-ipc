@@ -155,8 +155,9 @@ export const OPTED_OUT_KEEP_S = 7 * 24 * 3600;
 export function closeStaleOptedOut(backend: StorageBackend, now: () => number): number {
   let closed = 0;
   for (const a of backend.openAwaitings()) {
-    if (a.replyByS !== null) continue;
     const origin = backend.originOf(a.originId);
+    // A gentle ask is never released by a deadline, so it is closed here too.
+    if (a.replyByS !== null && origin?.contextPtr?.gentle !== true) continue;
     if (!origin || now() - origin.ts < OPTED_OUT_KEEP_S) continue;
     backend.closeAwaiting(a.originId, "parked");
     closed++;
@@ -219,6 +220,21 @@ export function sweepReplyDeadlines(
     // min") does. The sender is still released on their own schedule, but they get to
     // hear it — "no final answer, but they acked" is a different decision from silence.
     const acked = a.nudgeFrom > origin.ts;
+
+    // A gentle ask gets one reminder and nothing after it: no last call to the
+    // recipient and no release notice to the sender, who said they would not press.
+    // It stays open so a late answer still lands, and closes quietly after a week.
+    if (origin.contextPtr?.gentle === true) {
+      if (now() >= nudgeDue && a.nudgedStage < 1) {
+        post(
+          origin.toAlias,
+          `[claude-ipc] REMINDER: ${origin.kind} ${origin.id} from ${origin.fromAlias}, open ${waited}: "${preview(origin.body)}". No reply required. Status line: claude-ipc reply ${origin.id} --from <you> --partial "<status>"`,
+          false,
+        );
+        backend.markNudged(origin.id, 1);
+      }
+      continue;
+    }
 
     if (now() >= senderDue && a.nudgedStage < 2) {
       const group = groupNow(backend, origin);

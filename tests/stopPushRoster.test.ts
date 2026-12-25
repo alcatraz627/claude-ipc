@@ -38,6 +38,12 @@ describe("P2 · Stop-hook turn-end push (V7)", () => {
     expect(decidePush([a], "me", never).kind).toBe("block");
   });
 
+  test("a gentle request never holds the turn and is never listed as awaited", () => {
+    const gentle = { ...ask("g1", "request"), replyByS: 3600, contextPtr: { gentle: true } };
+    expect(decidePush([gentle], "me", never).kind).toBe("none");
+    expect(decidePush([gentle], "me", () => true).kind).toBe("none");
+  });
+
   test("a request sent with no reply expected never holds the turn", () => {
     const wakeOnly = { ...ask("w1", "request"), replyByS: null };
     expect(decidePush([wakeOnly], "me", never).kind).toBe("none");

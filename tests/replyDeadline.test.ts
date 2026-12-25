@@ -258,3 +258,84 @@ describe("a late reply still reaches the sender after the release", () => {
     expect(inbox.some((m) => m.body === "done, db reset")).toBe(true);
   });
 });
+
+// A sender who wants an answer but will not press for one: one reminder, then quiet.
+describe("a gentle ask is reminded once and never pressed", () => {
+  const GENTLE = { sessionId: "", cwd: "", transcriptPath: "", gentle: true };
+
+  function seedGentle(backend: MemoryBackend): void {
+    const m = makeMessage({ id: "ask-1", kind: "request", fromAlias: "alice", toAlias: "bob", ts: SENT_AT, body: "run it", contextPtr: GENTLE });
+    backend.append(m);
+    backend.enqueue(m.id, "bob");
+    backend.openAwaiting(m.id, null, REPLY_BY, SENT_AT);
+  }
+
+  const rig = () => {
+    const backend = new MemoryBackend();
+    const registry = new Registry(backend, () => 5000, { idleS: 300, offlineS: 1800 });
+    let n = 0;
+    const router = new Router(backend, registry, () => 5000, () => `msg-g${++n}`, 60);
+    const broker = startBroker({ router, socketPath: tmpSock() });
+    return { backend, broker, client: new Client(broker.socketPath) };
+  };
+  const reminders = (backend: MemoryBackend) => backend.pending("bob").filter((m) => (m.body ?? "").includes("REMINDER"));
+  // Any notice the broker itself sent bob about an ask, whatever it is called.
+  const pressed = (backend: MemoryBackend) => backend.pending("bob").filter((m) => m.fromAlias === "ipc");
+
+  test("one reminder at reply-by, and no last call or release however long it sits", () => {
+    const backend = new MemoryBackend();
+    seedGentle(backend);
+
+    sweep(backend, SENT_AT + REPLY_BY - 1);
+    expect(reminders(backend)).toHaveLength(0);
+
+    sweep(backend, SENT_AT + REPLY_BY);
+    sweep(backend, SENT_AT + REPLY_BY + GRACE);
+    sweep(backend, SENT_AT + 50 * REPLY_BY);
+    expect(reminders(backend)).toHaveLength(1);
+    expect(noticeTo(backend, "bob", "NUDGE")).toBeUndefined();
+    expect(noticeTo(backend, "bob", "LAST CALL")).toBeUndefined();
+    expect(noticeTo(backend, "alice", "NO REPLY YET")).toBeUndefined();
+    expect(backend.openAwaitings().map((a) => a.originId)).toEqual(["ask-1"]); // a late answer still lands
+  });
+
+  test("a progress reply ends the reminders for good", async () => {
+    const { backend, broker, client } = rig();
+    try {
+      await client.register("alice", { sessionId: "sA", cwd: "/a" });
+      await client.register("bob", { sessionId: "sB", cwd: "/b" });
+      const q = await client.send({ from: "alice", to: "bob", kind: "request", body: "run it", replyByS: REPLY_BY, contextPtr: GENTLE });
+      await client.reply({ from: "bob", corrId: q.msgId, body: "queued behind three rows", terminal: false });
+
+      sweepReplyDeadlines(backend, () => 5000 + 50 * REPLY_BY, mkId, GRACE);
+      expect(pressed(backend)).toHaveLength(0);
+    } finally {
+      broker.stop();
+    }
+  });
+
+  test("taking it, or setting it aside, ends the reminders too", async () => {
+    const { backend, broker, client } = rig();
+    try {
+      await client.register("alice", { sessionId: "sA", cwd: "/a" });
+      await client.register("bob", { sessionId: "sB", cwd: "/b" });
+      const taken = await client.send({ from: "alice", to: "bob", kind: "request", body: "first", replyByS: REPLY_BY, contextPtr: GENTLE });
+      const aside = await client.send({ from: "alice", to: "bob", kind: "request", body: "second", replyByS: REPLY_BY, contextPtr: GENTLE });
+      await client.accept("bob", taken.msgId);
+      await client.snooze("bob", aside.msgId);
+
+      sweepReplyDeadlines(backend, () => 5000 + 50 * REPLY_BY, mkId, GRACE);
+      expect(pressed(backend)).toHaveLength(0);
+    } finally {
+      broker.stop();
+    }
+  });
+
+  test("it closes quietly after a week, like an ask nobody waits on", () => {
+    const backend = new MemoryBackend();
+    seedGentle(backend);
+    expect(closeStaleOptedOut(backend, () => SENT_AT + OPTED_OUT_KEEP_S - 1)).toBe(0);
+    expect(closeStaleOptedOut(backend, () => SENT_AT + OPTED_OUT_KEEP_S)).toBe(1);
+    expect(backend.openAwaitings()).toHaveLength(0);
+  });
+});

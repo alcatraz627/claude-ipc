@@ -55,6 +55,10 @@ export interface ContextPtr {
   // Set by the broker when the sender sent an inform with --wake: nothing is owed, but the
   // watcher and the turn-end hook treat it as worth waking an idle session for.
   wake?: boolean;
+  // Set by a sender who wants an answer but will not press for one: the recipient gets
+  // one reminder at reply-by and no last call, any acknowledgement ends the reminders,
+  // and the turn-end hook never holds a session over it.
+  gentle?: boolean;
   // A card the owner wrote away from the terminal, with its signature when it has one.
   // Rides here for the same reason the quote does: no schema change in any backend.
   card?: OwnerCard;

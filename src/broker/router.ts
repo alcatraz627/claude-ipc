@@ -1458,7 +1458,7 @@ export class Router {
       // A partial ("on it, 20 min") leaves the ask open on purpose. It is still an
       // answer, so the recipient stops being chased — nudging someone who just told you
       // they're working on it is a claim about their state that their own reply refutes.
-      if (!terminal) this.backend.deferNudge(origin.id, this.now());
+      if (!terminal) this.settleOrDefer(origin);
       // Answering consumes the replier's own still-queued copy of the ask, or the
       // turn-end push keeps reminding about an answered request (found live 2026-07-10).
       this.backend.markConsumed(origin.id, resp.fromAlias);
@@ -1613,8 +1613,22 @@ export class Router {
     // Deliberately deferring an ask is a kind of answer: stop nudging them about it.
     // The SENDER's deadline is untouched — when to stop waiting is their call, and a
     // recipient must not be able to extend it by snoozing.
-    this.backend.deferNudge(a.msgId, this.now());
+    const snoozed = this.backend.originOf(a.msgId);
+    if (snoozed) this.settleOrDefer(snoozed);
+    else this.backend.deferNudge(a.msgId, this.now());
     return ok({ surfaced: true });
+  }
+
+  /**
+   * What an acknowledgement does to the reminders for an ask.
+   *
+   * For an ordinary ask it buys the recipient one more window. For a gentle ask it
+   * ends the reminders for good: the sender said one reminder at most, and the
+   * recipient has now shown the ask was seen.
+   */
+  private settleOrDefer(origin: Message): void {
+    if (origin.contextPtr?.gentle === true) this.backend.markNudged(origin.id, 1);
+    else this.backend.deferNudge(origin.id, this.now());
   }
 
   /**
@@ -1706,6 +1720,9 @@ export class Router {
     this.registry.touchByAct(a.alias);
     const bad = this.notActable(a.msgId, a.alias);
     if (bad) return bad;
+    // Taking a gentle ask shows it was seen, which is all its one reminder was for.
+    const asked = this.backend.originOf(a.msgId);
+    if (asked?.contextPtr?.gentle === true) this.backend.markNudged(asked.id, 1);
 
     const origin = this.backend.get(a.msgId);
     if (origin && isProjectAddress(origin.toAlias)) {

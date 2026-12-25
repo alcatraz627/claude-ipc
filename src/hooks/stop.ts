@@ -28,7 +28,7 @@ interface Ask {
   deliveryState?: string;
   projectMember?: boolean;
   replyByS?: number | null;
-  contextPtr?: { sessionId?: string; wake?: boolean } | null;
+  contextPtr?: { sessionId?: string; wake?: boolean; gentle?: boolean } | null;
 }
 
 /** How many unread messages, or how old the oldest, before the turn end says something. */
@@ -112,7 +112,9 @@ function blockReason(fresh: Ask[], self: string): string {
  * to a quiet reminder so we never fight the platform's consecutive-block cap.
  */
 export function decidePush(pending: Ask[], self: string, wasBlocked: (id: string) => boolean): PushDecision {
-  const asks = pending.filter((m) => (owesReply(m) && m.replyByS !== null) || wantsWake(m));
+  // A gentle ask never holds a turn and is never re-listed: it was shown on arrival, and
+  // its sender asked for one reminder at most, which the broker sends.
+  const asks = pending.filter((m) => m.contextPtr?.gentle !== true && ((owesReply(m) && m.replyByS !== null) || wantsWake(m)));
   if (asks.length === 0) return { kind: "none" };
   const fresh = asks.filter((m) => !wasBlocked(m.id));
   if (fresh.length > 0) return { kind: "block", reason: blockReason(fresh, self), mark: fresh.map((m) => m.id) };
